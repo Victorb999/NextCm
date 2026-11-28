@@ -989,12 +989,17 @@ pub struct EditorClub {
     pub favourites: Vec<EditorPreference>,
     /// A folha: os salários de quem está no clube, do maior para o menor.
     pub wages: Vec<EditorWage>,
-    /// Só no clube do treinador: a folha permitida pela direcção (muda a troca com os fundos,
-    /// para durar além da próxima revisão) e o salário máximo de hoje (só leitura).
+    /// Só no clube do treinador: a folha permitida pela direção (a diferença fica como folha a
+    /// mais, em todas as revisões, sem sair dos fundos) e o salário máximo por jogador.
     #[ts(type = "number | null")]
     pub wage_budget: Option<i64>,
     #[ts(type = "number | null")]
     pub max_wage: Option<i64>,
+    /// Só no clube do treinador: o orçamento de transferências de hoje. Muda junto com o saldo
+    /// (se não for escrito à mão), e a reserva da direção acompanha para o dia 1 não o desfazer.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub transfer_budget: Option<i64>,
 }
 
 fn club_view(world: &World, id: i32) -> Result<EditorClub> {
@@ -1031,6 +1036,7 @@ fn club_view(world: &World, id: i32) -> Result<EditorClub> {
                         wages: Vec::new(),
                         wage_budget: None,
                         max_wage: None,
+                        transfer_budget: None,
                     },
                     [r.get::<_, Option<i32>>(15)?, r.get(16)?, r.get(17)?],
                 ))
@@ -1064,11 +1070,15 @@ fn club_view(world: &World, id: i32) -> Result<EditorClub> {
         .collect::<rusqlite::Result<_>>()?;
     let mine: i32 = conn.query_row("SELECT club_id FROM game", [], |r| r.get(0))?;
     if mine == id
-        && let Some((budget, max)) =
-            conn.query_row("SELECT wage_budget, max_wage FROM board WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?
+        && let Some((budget, max, funds)) = conn
+            .query_row("SELECT wage_budget, max_wage, transfer_budget FROM board WHERE id = 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?
     {
         club.wage_budget = Some(budget);
         club.max_wage = Some(max);
+        club.transfer_budget = Some(funds);
     }
     Ok(club)
 }
@@ -1151,6 +1161,14 @@ fn apply_club(world: &World, c: &EditorClub) -> Result<()> {
             return Err(Error::Invalid("Salário máximo: o valor vai de 0 a 100 milhões por semana.".into()));
         }
     }
+    if let Some(v) = c.transfer_budget {
+        if before.transfer_budget.is_none() {
+            return Err(Error::Invalid("Só o clube do treinador tem orçamento de transferências.".into()));
+        }
+        if !(0..=10_000_000_000).contains(&v) {
+            return Err(Error::Invalid("Orçamento de transferências: o valor vai de 0 a 10 bilhões.".into()));
+        }
+    }
     let norm = |v: &Option<String>| v.as_deref().filter(|s| !s.is_empty()).map(str::to_lowercase);
     let rival = |i: usize| c.rivals.get(i).map(|r| r.id);
     let tx = &world.conn;
@@ -1192,11 +1210,12 @@ fn apply_club(world: &World, c: &EditorClub) -> Result<()> {
     for w in c.wages.iter().filter(|w| !before.wages.contains(w)) {
         tx.execute("UPDATE people SET wage = ? WHERE id = ? AND club_id = ?", rusqlite::params![w.wage, w.id, c.id])?;
     }
-    // A folha permitida: a diferença vai para a troca com os fundos, que a direcção mantém
+    // A folha permitida: a diferença fica como folha a mais do editor, que a direção soma em
+    // cada revisão e que não sai dos fundos de transferências
     if let (Some(new), Some(old)) = (c.wage_budget, before.wage_budget)
         && new != old
     {
-        tx.execute("UPDATE board SET wage_budget = ?1, wage_shift = wage_shift + ?2 WHERE id = 1", rusqlite::params![new, new - old])?;
+        tx.execute("UPDATE board SET wage_budget = ?1, wage_extra = wage_extra + ?2 WHERE id = 1", rusqlite::params![new, new - old])?;
     }
     // O salário máximo por jogador: o escrito à mão ou, sem ele, o que acompanha a folha e os
     // salários mudados (a conta da direção, que o refaz no começo de cada janela)
@@ -1209,6 +1228,32 @@ fn apply_club(world: &World, c: &EditorClub) -> Result<()> {
             tx.query_row("SELECT COALESCE(MAX(wage), 0) FROM people WHERE club_id = ? AND is_player = 1", [c.id], |r| r.get(0))?;
         let budget: i64 = tx.query_row("SELECT wage_budget FROM board WHERE id = 1", [], |r| r.get(0))?;
         tx.execute("UPDATE board SET max_wage = ? WHERE id = 1", [crate::game::max_wage_for(top, budget)])?;
+    }
+    // O orçamento de transferências: o escrito à mão ou, sem ele, o de hoje mais o que o saldo
+    // mudou. No dia 1 a direção refaz os fundos (saldo − reserva + parte das receitas − a troca
+    // com a folha): a reserva fica a que dá este mesmo orçamento
+    if let Some(old) = before.transfer_budget
+        && (c.cash != before.cash || c.transfer_budget != before.transfer_budget)
+    {
+        let new = match c.transfer_budget {
+            Some(v) if v != old => v,
+            _ => (old + c.cash - before.cash).max(0),
+        };
+        use rusqlite::OptionalExtension;
+        let base: Option<f64> = tx.query_row("SELECT base FROM club_economy WHERE club_id = ?", [c.id], |r| r.get(0)).optional()?;
+        let base = match base {
+            Some(b) => b,
+            None => {
+                let (rep, division): (i32, Option<i32>) =
+                    tx.query_row("SELECT COALESCE(reputation, 0), division_id FROM clubs WHERE id = ?", [c.id], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?;
+                crate::finance::club_revenue(c.id, rep, division)
+            }
+        };
+        let shift: i64 = tx.query_row("SELECT wage_shift FROM board WHERE id = 1", [], |r| r.get(0))?;
+        let reserve = c.cash + (crate::game::SEASON_FUNDS * base) as i64 - shift * crate::game::SHIFT_WEEKS - new;
+        tx.execute("UPDATE board SET transfer_budget = ?, budget_reserve = ? WHERE id = 1", rusqlite::params![new, reserve])?;
     }
     Ok(())
 }
@@ -1420,6 +1465,34 @@ mod tests {
         c.max_wage = Some(1_234_000);
         set_club(&dir, &file, &c).unwrap();
         assert_eq!(club(&dir, &file, c.id).unwrap().max_wage, Some(1_234_000));
+        // O orçamento de transferências acompanha o saldo na hora...
+        let sync = || {
+            let mut g = Game::load(&dir.join(&file)).unwrap();
+            g.sync_funds().unwrap();
+            g.save().unwrap();
+        };
+        sync();
+        let mut c = club(&dir, &file, c.id).unwrap();
+        let funds = c.transfer_budget.unwrap();
+        c.cash += 50_000_000;
+        set_club(&dir, &file, &c).unwrap();
+        assert_eq!(club(&dir, &file, c.id).unwrap().transfer_budget, Some(funds + 50_000_000));
+        // ...ou é escrito à mão; o dia 1 não o desfaz, nem com a folha permitida maior
+        let mut c = club(&dir, &file, c.id).unwrap();
+        c.transfer_budget = Some(7_000_000);
+        c.wage_budget = Some(c.wage_budget.unwrap() + 100_000);
+        set_club(&dir, &file, &c).unwrap();
+        assert_eq!(club(&dir, &file, c.id).unwrap().transfer_budget, Some(7_000_000));
+        sync();
+        let synced = club(&dir, &file, c.id).unwrap().transfer_budget.unwrap();
+        assert!((7_000_000..8_000_000).contains(&synced), "{synced}");
+        // A folha a mais do editor fica na revisão da direção (a da janela)
+        let wages = club(&dir, &file, c.id).unwrap().wage_budget.unwrap();
+        let mut g = Game::load(&dir.join(&file)).unwrap();
+        g.refresh_budgets().unwrap();
+        g.save().unwrap();
+        drop(g);
+        assert!(club(&dir, &file, c.id).unwrap().wage_budget.unwrap() >= wages - 1000);
 
         // Comandos em massa (o "Custom Command" do CM): no plantel todo e só num jogador
         let ids: Vec<i32> = all.iter().map(|h| h.id).collect();

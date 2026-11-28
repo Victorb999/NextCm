@@ -99,8 +99,8 @@ use crate::squad::{Event, PlayerState, PlayerStatus, Squads};
 use crate::tactics::{ClubTactics, Instructions, Mentality, Passing, PlayerOrder, PlayerOrders, Selection, SquadState, Tackling, Takers};
 use crate::{Error, Result, World, date};
 pub use awards::AwardLine;
-pub(crate) use board::max_wage_for;
 pub use board::{BoardConfidence, BoardView};
+pub(crate) use board::{SEASON_FUNDS, SHIFT_WEEKS, max_wage_for};
 pub use board_meeting::BoardRequest;
 pub use club_moves::{ClubMoves, MoveRow};
 pub use competition_records::{RecordCategory, RecordEntry};
@@ -202,7 +202,8 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 78: a reputação de partida dos clubes (`clubs.base_reputation`); a de hoje muda no fim da temporada.
 /// 81: o PA dos juniores já criados sorteado de novo com a conta do 4.0 (`Game::rebalance_youth`).
 /// 84: os cartões dos preparadores sobre o elenco (`staff_reports`), na aba Relatórios.
-pub const SAVE_VERSION: i32 = 84;
+/// 85: a folha a mais dada no editor (`board.wage_extra`), sem sair dos fundos.
+pub const SAVE_VERSION: i32 = 85;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -953,6 +954,7 @@ impl Game {
             tx.execute_batch(scout_card::SCOUT_CARDS_SCHEMA)?;
             tx.execute_batch(club_reputation::BASE_REP_SCHEMA)?;
             tx.execute_batch(board::SHIFT_SCHEMA)?;
+            tx.execute_batch(board::WAGE_EXTRA_SCHEMA)?;
             tx.execute_batch(news_subs::NEWS_SUBS_SCHEMA)?;
             tx.execute_batch(news_archive::NEWS_ARCHIVE_SCHEMA)?;
             tx.execute_batch(blocked_move::BLOCKED_SCHEMA)?;
@@ -1640,6 +1642,12 @@ impl Game {
         if version == 84 && has_card == 0 {
             world.conn.execute_batch("DROP TABLE IF EXISTS staff_reports;")?;
             world.conn.execute_batch(staff_reports::STAFF_REPORTS_SCHEMA)?;
+        }
+        // Save 85: a folha a mais do editor
+        if version == 84 {
+            world.conn.execute_batch(board::WAGE_EXTRA_SCHEMA)?;
+            world.conn.execute("UPDATE game SET version = 85", [])?;
+            version = 85;
         }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(

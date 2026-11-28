@@ -32,7 +32,12 @@ favourites: Array<EditorPreference>,
  */
 wages: Array<EditorWage>, 
 /**
- * Só no clube do treinador: a folha permitida pela direcção (muda a troca com os fundos,
- * para durar além da próxima revisão) e o salário máximo de hoje (só leitura).
+ * Só no clube do treinador: a folha permitida pela direção (a diferença fica como folha a
+ * mais, em todas as revisões, sem sair dos fundos) e o salário máximo por jogador.
  */
-wageBudget: number | null, maxWage: number | null, };
+wageBudget: number | null, maxWage: number | null, 
+/**
+ * Só no clube do treinador: o orçamento de transferências de hoje. Muda junto com o saldo
+ * (se não for escrito à mão), e a reserva da direção acompanha para o dia 1 não o desfazer.
+ */
+transferBudget: number | null, };

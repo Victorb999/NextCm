@@ -22,7 +22,7 @@ const ULTIMATUM_AT: i32 = 15;
 /// de `CASH_KEPT` das receitas, e adianta `SEASON_FUNDS` das receitas da época (3.22): o Real
 /// fica com ~€225M, o United com ~€155M, como as janelas de hoje.
 const SALES_BACK: f64 = 1.0;
-pub(super) const SEASON_FUNDS: f64 = 0.17;
+pub(crate) const SEASON_FUNDS: f64 = 0.17;
 const CASH_KEPT: f64 = 0.1;
 const CASH_GIVEN: f64 = 0.5;
 /// O salário máximo de um jogador (sobre o maior salário do plantel ou sobre a folha permitida);
@@ -40,9 +40,12 @@ const ROLE_WAGE_SHARE: [f64; 6] = [MAX_WAGE_SHARE, 0.07, 0.045, 0.03, 0.025, 0.0
 /// Saldo negativo (sobre as receitas de uma época) a partir do qual a direção proíbe contratações.
 const NO_SIGNINGS_DEBT: f64 = 0.1;
 /// Equilibrar orçamentos: €1 a mais por semana na folha custa isto nos fundos (um ano de salário).
-pub(super) const SHIFT_WEEKS: i64 = 52;
+pub(crate) const SHIFT_WEEKS: i64 = 52;
 /// Save 68: o que o treinador passou dos fundos para a folha (por semana; negativo ao contrário).
 pub(super) const SHIFT_SCHEMA: &str = "ALTER TABLE board ADD COLUMN wage_shift INTEGER NOT NULL DEFAULT 0;";
+/// Save 85: a folha a mais dada no editor de jogos salvos (por semana): fica em todas as revisões
+/// da direção e não sai dos fundos.
+pub(super) const WAGE_EXTRA_SCHEMA: &str = "ALTER TABLE board ADD COLUMN wage_extra INTEGER NOT NULL DEFAULT 0;";
 /// Vender um dos jogadores que a direção considera valiosos: confiança e adeptos que se perdem.
 const IDOL_CONFIDENCE: i32 = 5;
 const IDOL_FANS: i32 = 8;
@@ -295,7 +298,8 @@ impl Game {
             |r| r.get(0),
         )?;
         // Arredondada para baixo, mas nunca abaixo da folha de hoje
-        let wage_budget = round_wage(self.wage_allowed(bill)? + self.wage_shift()?).max(bill);
+        let extra: i64 = self.world.conn.query_row("SELECT wage_extra FROM board WHERE id = 1", [], |r| r.get(0)).optional()?.unwrap_or(0);
+        let wage_budget = (round_wage(self.wage_allowed(bill)? + self.wage_shift()?) + extra).max(bill);
         self.world
             .conn
             .execute("UPDATE board SET wage_budget = ?, max_wage = ? WHERE id = 1", params![wage_budget, max_wage_for(top, wage_budget)])?;
@@ -316,7 +320,7 @@ impl Game {
     }
 
     /// Dia 1 de cada mês: os fundos voltam a ser o saldo menos a reserva.
-    pub(super) fn sync_funds(&mut self) -> Result<()> {
+    pub(crate) fn sync_funds(&mut self) -> Result<()> {
         let funds = self.funds_now()?;
         self.world.conn.execute("UPDATE board SET transfer_budget = ? WHERE id = 1", [funds])?;
         Ok(())
@@ -331,7 +335,7 @@ impl Game {
 
     /// Orçamentos de uma janela, pela situação financeira: os fundos, a folha permitida e um
     /// salário máximo por jogador.
-    pub(super) fn refresh_budgets(&mut self) -> Result<()> {
+    pub(crate) fn refresh_budgets(&mut self) -> Result<()> {
         let transfer = self.funds_now()?;
         self.world.conn.execute("UPDATE board SET transfer_budget = ? WHERE id = 1", [transfer])?;
         self.refresh_wage_budget()

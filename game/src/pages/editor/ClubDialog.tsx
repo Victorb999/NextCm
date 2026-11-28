@@ -116,6 +116,14 @@ export default function ClubDialog({
                     <NumField label="Treino (1–20)" value={draft.training} min={1} max={20} onChange={(v) => set({ training: v })} />
                     <NumField label="Reputação" value={draft.reputation} max={10000} onChange={(v) => set({ reputation: v })} />
                     <NumField label="Saldo bancário" value={draft.cash} onChange={(v) => set({ cash: v })} width="w-32" />
+                    {draft.transferBudget != null && (
+                      <NumField
+                        label="Orçamento de transferências"
+                        value={draft.transferBudget}
+                        onChange={(v) => set({ transferBudget: v })}
+                        width="w-32"
+                      />
+                    )}
                     {draft.wageBudget != null && (
                       <NumField
                         label={`Folha permitida (${PERIOD_WORD[period.key]})`}
