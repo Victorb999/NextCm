@@ -1,14 +1,17 @@
 //! Relatórios do staff sobre um jogador do plantel (marco 3.10, passo 3): menu Acção do perfil,
 //! "Pedir Relatório Médico" (fisioterapeutas) e "Pedir Relatório Preparador Físico"
 //! (preparadores e o adjunto). Cada um escolhido manda a sua mensagem na hora; a opinião é mais
-//! certa quanto melhor for quem a escreve. Regras em docs/roadmap/3.10-olheiros-e-conhecimento.md.
+//! certa quanto melhor for quem a escreve. O preparador escreve um cartão como o do olheiro (o
+//! "Report Card" do FM08): o último de cada um fica guardado (`staff_reports`) e aparece na aba
+//! Relatórios do perfil; a mensagem traz só o resumo. Regras em docs/roadmap/3.10-olheiros-e-conhecimento.md.
 
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
+use rusqlite::params;
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::{Game, cm_date};
+use super::{Game, ScoutCard, cm_date};
 use crate::{Error, Result};
 
 /// Jobs em `jobs`: adjunto, preparador, fisioterapeuta e os jogadores que também o são.
@@ -16,35 +19,9 @@ const ASSISTANT: i32 = 6;
 const COACH: [i32; 3] = [8, 12, 13];
 const PHYSIO: [i32; 2] = [10, 14];
 
-/// Os atributos de que um preparador fala, com o nome do CM.
-const STRENGTHS: [(&str, &str); 24] = [
-    ("acceleration", "aceleração"),
-    ("agility", "agilidade"),
-    ("anticipation", "antecipação"),
-    ("bravery", "bravura"),
-    ("heading", "jogo aéreo"),
-    ("vision", "criatividade"),
-    ("crossing", "cruzamentos"),
-    ("decisions", "decisões"),
-    ("tackling", "desarme"),
-    ("determination", "determinação"),
-    ("finishing", "finalização"),
-    ("dribbling", "finta"),
-    ("strength", "força"),
-    ("work_rate", "trabalho"),
-    ("leadership", "liderança"),
-    ("flair", "instinto"),
-    ("marking", "marcação"),
-    ("passing", "passe"),
-    ("positioning", "posicionamento"),
-    ("long_shots", "chutes de longe"),
-    ("stamina", "resistência"),
-    ("off_the_ball", "movimentação sem bola"),
-    ("technique", "técnica"),
-    ("pace", "velocidade"),
-];
-const KEEPER: [(&str, &str); 4] =
-    [("handling", "jogo de mãos"), ("reflexes", "reflexos"), ("positioning", "posicionamento"), ("decisions", "decisões")];
+/// Save 84: o último cartão de cada preparador (ou adjunto) sobre cada jogador do elenco.
+pub(super) const STAFF_REPORTS_SCHEMA: &str = "CREATE TABLE staff_reports (person_id INTEGER NOT NULL, staff_id INTEGER NOT NULL,
+    date TEXT NOT NULL, card TEXT NOT NULL, PRIMARY KEY (person_id, staff_id));";
 
 /// Quem do staff pode fazer um relatório.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -96,15 +73,16 @@ impl Game {
             return Err(Error::Invalid("Escolha quem faz o relatório.".into()));
         }
         let p = self.world.get_person(person)?;
-        let pl = p.player.as_ref().ok_or_else(|| Error::Invalid("Só jogadores.".into()))?;
+        p.player.as_ref().ok_or_else(|| Error::Invalid("Só jogadores.".into()))?;
         let short = surname(&p.list_name).to_string();
         for &s in &chosen {
-            type Row = (String, String, Option<i32>, Option<i32>, Option<i32>, Option<i32>);
-            let (name, list_name, physio, coaching, judgement, ca): Row = self.world.conn.query_row(
-                "SELECT p.display_name, p.list_name, np.physiotherapy, np.coaching, np.judgement, np.current_ability
-                 FROM people p LEFT JOIN non_players np ON np.person_id = p.id WHERE p.id = ?",
+            type Row = (String, String, String, Option<i32>, Option<i32>, Option<i32>, Option<i32>);
+            let (name, list_name, job, physio, judgement, potential, ca): Row = self.world.conn.query_row(
+                "SELECT p.display_name, p.list_name, COALESCE(j.name, ''), np.physiotherapy, np.judgement, np.judging_potential,
+                        np.current_ability
+                 FROM people p LEFT JOIN jobs j ON j.id = p.club_job LEFT JOIN non_players np ON np.person_id = p.id WHERE p.id = ?",
                 [s],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
             )?;
             // Os três são relativos no banco: contam como o perfil os mostra (10 sem dados)
             let shown = |v: Option<i32>| match (v, ca.filter(|c| (1..=200).contains(c))) {
@@ -112,7 +90,7 @@ impl Game {
                 (Some(v), None) => v,
                 (None, _) => 10,
             };
-            let (physio, coaching, judgement) = (shown(physio), shown(coaching), shown(judgement));
+            let (physio, judgement, potential) = (shown(physio), shown(judgement), shown(potential));
             let who = surname(&list_name).to_string();
             // Um sorteio fixo por quem escreve, jogador e dia
             let day = crate::date::parse(&self.date).unwrap_or(0) as u64;
@@ -120,16 +98,30 @@ impl Game {
             let (title, body) = if kind == "medical" {
                 (format!("{who} atualiza a situação de {short}"), self.medical_text(person, &name, &p.name, physio, &mut rng)?)
             } else {
-                let skill = (coaching + judgement) / 2;
-                (
-                    format!("{who} apresenta relatório sobre {short}"),
-                    self.fitness_text(person, &name, &p.name, &pl.position_long, &pl.attributes, skill, &mut rng)?,
-                )
+                let mut card = self.write_scout_card(person, &name, judgement, potential)?;
+                card.scout = format!("{name} ({job})");
+                let json = serde_json::to_string(&card).map_err(|e| Error::Invalid(e.to_string()))?;
+                self.world.conn.execute(
+                    "INSERT OR REPLACE INTO staff_reports (person_id, staff_id, date, card) VALUES (?, ?, ?, ?)",
+                    params![person, s, self.date, json],
+                )?;
+                (format!("{who} apresenta relatório sobre {short}"), fitness_summary(&card, &name, &p.name))
             };
             self.post_news(title, body, None);
         }
         self.unsaved = true;
         Ok(chosen.len())
+    }
+
+    /// Os cartões dos preparadores sobre um jogador, o mais novo primeiro.
+    pub(super) fn staff_reports_on(&self, person: i32) -> Result<Vec<ScoutCard>> {
+        let cards: Vec<String> = self
+            .world
+            .conn
+            .prepare_cached("SELECT card FROM staff_reports WHERE person_id = ? ORDER BY date DESC, staff_id")?
+            .query_map([person], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(cards.iter().filter_map(|c| serde_json::from_str(c).ok()).collect())
     }
 
     /// O médico: a lesão, o cansaço e a Propensão a Lesões (vista com o erro do médico).
@@ -159,56 +151,29 @@ impl Game {
         }
         Ok(text)
     }
+}
 
-    /// O preparador: a opinião sobre o lugar no plantel (pelo CA, com o erro de quem escreve),
-    /// os pontos fortes e, se houver, um ponto fraco.
-    #[allow(clippy::too_many_arguments)]
-    fn fitness_text(
-        &self,
-        person: i32,
-        coach: &str,
-        name: &str,
-        position: &str,
-        attributes: &crate::Attributes,
-        skill: i32,
-        rng: &mut ChaCha8Rng,
-    ) -> Result<String> {
-        let cas: Vec<(i32, i32)> = self
-            .world
-            .conn
-            .prepare_cached(
-                "SELECT p.id, COALESCE(pl.current_ability, 1) FROM people p JOIN players pl ON pl.person_id = p.id
-                 WHERE p.club_id = ? AND p.is_player = 1",
-            )?
-            .query_map([self.club_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        let ca = cas.iter().find(|c| c.0 == person).map_or(1, |c| c.1);
-        // Erro de ±20 de CA (1) a ±2 (20)
-        let spread = 2.0 + 18.0 * (20 - skill.clamp(1, 20)) as f64 / 19.0;
-        let seen = ca as f64 + ((rng.next_u64() % 2001) as f64 / 1000.0 - 1.0) * spread;
-        let rank = cas.iter().filter(|c| c.0 != person && c.1 as f64 > seen).count();
-        let (opening, role) = match rank {
-            0..=2 => ("é um grande admirador das qualidades de", "uma peça-chave do elenco atual"),
-            3..=10 => ("aprecia as qualidades de", "um titular no elenco atual"),
-            11..=17 => ("vê com bons olhos", "uma boa opção para o elenco"),
-            _ => ("tem dúvidas sobre", "alguém com pouco lugar no elenco atual"),
-        };
-        let pos = position.split(['/', '(']).next().unwrap_or(position).trim().to_lowercase();
-        let keeper = position.starts_with("Goleiro");
-        let mut ranked: Vec<(&str, i32)> = (if keeper { &KEEPER[..] } else { &STRENGTHS[..] })
-            .iter()
-            .filter_map(|(k, label)| attributes.get(*k).copied().flatten().map(|v| (*label, v)))
-            .collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-        let mut text = format!("{coach} {opening} {name}.\n\nEle vê o {pos} como {role}.");
-        if ranked.len() >= 2 && ranked[0].1 >= 13 {
-            text.push_str(&format!("\n\nO relatório também elogia {name} em {} e em {}.", ranked[0].0, ranked[1].0));
-        }
-        if let Some(weak) = ranked.iter().rev().find(|r| r.1 <= 8) {
-            text.push_str(&format!(" Mas aponta que ele precisa melhorar a {}.", weak.0));
-        }
-        Ok(text)
-    }
+/// A mensagem do preparador: as estrelas e a recomendação do cartão.
+fn fitness_summary(card: &ScoutCard, coach: &str, name: &str) -> String {
+    let stars = |title: &str| {
+        card.sections.iter().find(|s| s.title == title).and_then(|s| s.stars).map(|n| {
+            let n = n as usize;
+            format!("{title}: {}{}", "★".repeat(n), "☆".repeat(5 - n))
+        })
+    };
+    let summary: Vec<String> = ["Habilidade", "Potencial", "Recomendação"].iter().filter_map(|t| stars(t)).collect();
+    let advice = card.sections.iter().find(|s| s.title == "Recomendação").and_then(|s| s.lines.first().cloned()).unwrap_or_default();
+    format!(
+        "{coach} fez o relatório sobre {name}. O cartão completo está na aba Relatórios do perfil.
+
+{}
+
+{advice}",
+        summary.join(
+            "
+"
+        )
+    )
 }
 
 #[cfg(test)]
@@ -264,11 +229,18 @@ mod tests {
         let ids: Vec<i32> = coaches.iter().map(|c| c.id).collect();
         assert_eq!(g.staff_report(star, "fitness", &ids).unwrap(), coaches.len());
         assert_eq!(g.news().len(), before + 1 + coaches.len());
+        // Os cartões dos preparadores ficam para a aba Relatórios, um por quem escreveu
+        let kept = g.staff_reports_on(star).unwrap();
+        assert_eq!(kept.len(), coaches.len());
+        assert!(kept[0].scout.contains('('), "{}", kept[0].scout);
+        let titles: Vec<&str> = kept[0].sections.iter().map(|s| s.title.as_str()).collect();
+        assert!(titles.contains(&"Treino") && !titles.contains(&"Transferência"), "{titles:?}");
+        g.staff_report(star, "fitness", &ids).unwrap();
+        assert_eq!(g.staff_reports_on(star).unwrap().len(), coaches.len(), "substitui o anterior");
         let medical = g.news().iter().find(|n| n.title.contains("atualiza a situação")).unwrap();
         assert!(medical.body.contains("relatório"), "{}", medical.body);
         let fitness = g.news().iter().find(|n| n.title.contains("apresenta relatório")).unwrap();
-        // O melhor do plantel: o preparador acha-o pelo menos titular
-        assert!(fitness.body.contains("elemento chave") || fitness.body.contains("titular"), "{}", fitness.body);
+        assert!(fitness.body.contains("Habilidade: ★"), "{}", fitness.body);
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }

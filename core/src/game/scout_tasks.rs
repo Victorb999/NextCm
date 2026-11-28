@@ -1,6 +1,6 @@
 //! Olheiros com tarefas (marco 3.10, passo 2): "Designar Olheiro" em Pesquisa Jogador & Staff.
 //! Cada olheiro do staff tem uma aba (Olheiro #1 a #7) e uma tarefa (um clube, o próximo
-//! adversário, jogadores jovens, um país ou uma região); todos os dias observa alguns jogadores
+//! adversário, jogadores jovens, um país, uma região ou uma competição); todos os dias observa alguns jogadores
 //! do alvo, que passam a conhecidos e entram na lista com a recomendação em estrelas.
 //! Regras e números em docs/roadmap/3.10-olheiros-e-conhecimento.md.
 
@@ -63,8 +63,8 @@ pub struct ScoutList {
     pub finds: Vec<ScoutFind>,
 }
 
-/// Uma tarefa: "club", "opponent", "youth", "nation" ou "region", e o alvo (clube, nação ou
-/// continente; o adversário é o do próximo jogo).
+/// Uma tarefa: "club", "opponent", "youth", "nation", "region" ou "competition", e o alvo
+/// (clube, nação, continente ou competição; o adversário é o do próximo jogo).
 struct Task {
     slot: i32,
     scout: i32,
@@ -131,6 +131,7 @@ impl Game {
                 let n: String = self.world.conn.query_row("SELECT name FROM nations WHERE id = ?", [target], |r| r.get(0))?;
                 format!("Olheiro {scout} indicado para observar jogadores em {n}")
             }
+            "competition" => format!("Olheiro {scout} indicado para observar os jogadores da {}", self.competition_name(target)),
             _ => format!("Olheiro {scout} indicado para observar jogadores na {}", region_name(target)),
         })
     }
@@ -196,13 +197,21 @@ impl Game {
             return Err(Error::Invalid("O clube não tem um olheiro para esta aba.".into()));
         };
         let target = match kind {
-            "club" | "nation" | "region" => Some(target.ok_or_else(|| Error::Invalid("Escolha o alvo do olheiro.".into()))?),
+            "club" | "nation" | "region" | "competition" => {
+                Some(target.ok_or_else(|| Error::Invalid("Escolha o alvo do olheiro.".into()))?)
+            }
             "opponent" => self.next_opponent(),
             "youth" => None,
             _ => return Err(Error::Invalid("Tarefa de olheiro desconhecida.".into())),
         };
         if kind == "club" && target == Some(self.club_id) {
             return Err(Error::Invalid("Você já conhece os jogadores do seu elenco.".into()));
+        }
+        if let (Some(comp), "competition") = (target, kind) {
+            let games: i64 = self.world.conn.query_row("SELECT COUNT(*) FROM fixtures WHERE competition_id = ?", [comp], |r| r.get(0))?;
+            if games == 0 {
+                return Err(Error::Invalid(format!("A {} não tem jogos marcados nesta temporada.", self.competition_name(comp))));
+            }
         }
         self.world.conn.execute("DELETE FROM scout_finds WHERE slot = ?", [slot])?;
         self.world.conn.execute(
@@ -285,6 +294,13 @@ impl Game {
                     (level - 10.0) as i32
                 ),
                 "nation" => format!("c.nation_id = {target} AND {wide}"),
+                // Os times da competição: clubes ou seleções (os jogadores destas pelo national_team_id)
+                "competition" => format!(
+                    "(p.club_id IN ({teams}) OR p.national_team_id IN ({teams})) AND {wide}",
+                    teams = format!(
+                        "SELECT home_id FROM fixtures WHERE competition_id = {target} UNION SELECT away_id FROM fixtures WHERE competition_id = {target}"
+                    )
+                ),
                 _ => format!("n.continent_id = {target} AND {wide}"),
             };
             // Uma ordem fixa por olheiro e jogador, sem os já encontrados nem os do plantel
@@ -374,6 +390,17 @@ mod tests {
         assert_eq!(g.knowledge(flamengo.finds[0].id).unwrap(), crate::person::Knowledge::Known);
         assert!(flamengo.finds.iter().all(|f| f.id != ghost), "o fantasma na lista");
         assert!(flamengo.finds.iter().all(|f| (15..=45).contains(&f.age) && (0..=8).contains(&f.position_rank)));
+        // Uma competição: só jogadores dos times dela
+        let comp = g.matches.iter().find(|m| m.home_id == PALMEIRAS || m.away_id == PALMEIRAS).unwrap().competition_id;
+        assert!(g.assign_scout(4, "competition", Some(-5)).is_err(), "sem jogos");
+        let list = g.assign_scout(4, "competition", Some(comp)).unwrap();
+        assert!(list.task.unwrap().contains("observar os jogadores da"));
+        for _ in 0..3 {
+            g.scout_tasks_day().unwrap();
+        }
+        let teams: Vec<i32> = g.matches.iter().filter(|m| m.competition_id == comp).flat_map(|m| [m.home_id, m.away_id]).collect();
+        let found = g.scout_list(4).unwrap().finds;
+        assert!(!found.is_empty() && found.iter().all(|f| f.club.as_ref().is_some_and(|c| teams.contains(&c.id))));
         let youth = g.scout_list(2).unwrap();
         assert!(!youth.finds.is_empty());
         assert!(!g.scout_list(3).unwrap().finds.is_empty());

@@ -110,3 +110,23 @@ export function useEscBack() {
     return () => window.removeEventListener('keydown', onKey)
   }, [nav])
 }
+
+/** O que cada tela do histórico tem aberto (aba, vista, página...), para voltar a ela igual. */
+const screenMemo = new WeakMap<Screen, Record<string, unknown>>()
+
+/** Um `useState` lembrado na entrada do histórico onde a tela foi aberta: ◀ / Atrás voltam com
+ * a aba e a vista como estavam. `name` tem de ser único na tela. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useScreenState<T>(name: string, initial: T | (() => T)) {
+  const [own] = useState(useNav().current)
+  const state = useState<T>(() => {
+    const saved = screenMemo.get(own)
+    if (saved && name in saved) return saved[name] as T
+    return typeof initial === 'function' ? (initial as () => T)() : initial
+  })
+  const value = state[0]
+  useEffect(() => {
+    screenMemo.set(own, { ...screenMemo.get(own), [name]: value })
+  }, [own, name, value])
+  return state
+}

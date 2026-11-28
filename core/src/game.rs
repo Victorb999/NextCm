@@ -199,7 +199,8 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 77: a prorrogação nos mata-matas (`fixtures.extra_time`).
 /// 78: a reputação de partida dos clubes (`clubs.base_reputation`); a de hoje muda no fim da temporada.
 /// 81: o PA dos juniores já criados sorteado de novo com a conta do 4.0 (`Game::rebalance_youth`).
-pub const SAVE_VERSION: i32 = 83;
+/// 84: os cartões dos preparadores sobre o elenco (`staff_reports`), na aba Relatórios.
+pub const SAVE_VERSION: i32 = 84;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -921,6 +922,7 @@ impl Game {
             tx.execute_batch(EXPERIENCE_SCHEMA)?;
             tx.execute_batch(CAPS_BONUS_SCHEMA)?;
             tx.execute_batch(OFFER_FLEX_SCHEMA)?;
+            tx.execute_batch(staff_reports::STAFF_REPORTS_SCHEMA)?;
             tx.execute_batch(DAY_PARTS_SCHEMA)?;
             tx.execute_batch(PROVOKE_SCHEMA)?;
             tx.execute_batch(MASKING_SCHEMA)?;
@@ -1624,6 +1626,12 @@ impl Game {
             world.conn.execute("UPDATE game SET version = 83", [])?;
             version = 83;
         }
+        // Save 84: os cartões dos preparadores para a aba Relatórios
+        if version == 83 {
+            world.conn.execute_batch(staff_reports::STAFF_REPORTS_SCHEMA)?;
+            world.conn.execute("UPDATE game SET version = 84", [])?;
+            version = 84;
+        }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
                 "Jogo salvo numa versão diferente do NextCM (formato {version}, esperado {SAVE_VERSION})."
@@ -1785,6 +1793,20 @@ impl Game {
             )? > 0
         {
             game.unsaved = true;
+        }
+        // Saves em que um jogador saiu das reservas do treinador (emprestado ou vendido) e ficou
+        // marcado nelas no clube novo, sem jogar: as reservas só existem no clube do treinador
+        let mine: HashSet<i32> = game
+            .world
+            .conn
+            .prepare("SELECT id FROM people WHERE club_id = ?")?
+            .query_map([club_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, s) in game.squads.states.iter_mut() {
+            if s.reserve && !mine.contains(id) {
+                s.reserve = false;
+                game.unsaved = true;
+            }
         }
         // Saves de antes dos contratos dos técnicos da IA: os vencidos ganham mais um ano
         if game.extend_expired_coaches()? > 0 {

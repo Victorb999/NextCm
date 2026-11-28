@@ -35,9 +35,9 @@ export function Stats({ view }: { view: LiveView }) {
     ['Cartões Vermelhos', h.reds, a.reds, 'text-cm-red'],
   ]
   return (
-    <div className="px-2 py-1.5">
+    <div className="cm-zebra px-2 py-1.5">
       {rows.map(([label, x, y, colour]) => (
-        <div key={label} className="flex h-6 items-center gap-1">
+        <div key={label} className="flex h-[25px] items-center gap-1">
           <span className="flex h-[25px] w-24 shrink-0 items-center justify-center bg-cm-panel font-title text-[18px] text-cm-magenta">
             {x}
           </span>

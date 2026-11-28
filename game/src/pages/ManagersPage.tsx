@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { ManagersTable } from '../bindings/ManagersTable'
 import { BottomBar, Empty, Link, PurpleMenu, ScreenHeader, type MenuOption } from '../components/Screen'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 
 // "Estatísticas dos Técnicos" (o Estatuto Treinador das Opções Jogo), como no CM: a reputação
 // num país, a reputação mundial e a pontuação, 16 por página, com o treinador a amarelo.
@@ -17,10 +17,10 @@ const VIEWS: MenuOption<string>[] = [
 export default function ManagersPage() {
   const nav = useNav()
   useEscBack()
-  const [view, setView] = useState('nation')
+  const [view, setView] = useScreenState('view', 'nation')
   const [nation, setNation] = useState<number | null>(null)
   // `null`: a página do treinador
-  const [page, setPage] = useState<number | null>(null)
+  const [page, setPage] = useScreenState<number | null>('page', null)
   const [data, setData] = useState<ManagersTable | null>(null)
   useEffect(() => {
     api.managersTable(view, nation, page).then(setData, () => setData(null))

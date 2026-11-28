@@ -18,7 +18,7 @@ import TransfersPanel from '../components/TransfersPanel'
 import { BottomBar, Empty, ErrorBox, PurpleMenu, ScreenHeader, Tabs, type MenuOption } from '../components/Screen'
 import { shortListName } from '../format'
 import { useGame } from '../game'
-import { useNav } from '../nav'
+import { useNav, useScreenState } from '../nav'
 import { BENCH, selectionOf, spotOf, swap, useDragSwap } from '../selection'
 import {
   FILTER_OPTIONS,
@@ -65,7 +65,7 @@ export default function ClubPage({ id, reserves, initialTab }: { id: number; res
   }
   const [fixtures, setFixtures] = useState<Fixture[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState(initialTab ?? 'squad')
+  const [tab, setTab] = useScreenState('tab', initialTab ?? 'squad')
   const [view, setView] = useState<View>(() =>
     loadView(
       VIEWS.flatMap((o) => (o === 'separator' ? [] : [o.key])),
@@ -79,14 +79,14 @@ export default function ClubPage({ id, reserves, initialTab }: { id: number; res
       saveFilter(next)
       return next
     })
-  const [criterion, setCriterion] = useState<Criterion>('position')
-  const [headerSort, setHeaderSort] = useState<HeaderSort | null>(null)
+  const [criterion, setCriterion] = useScreenState<Criterion>('criterion', 'position')
+  const [headerSort, setHeaderSort] = useScreenState<HeaderSort | null>('headerSort', null)
   // Mais Dados (por competição) e Atributos (por grupo): o que vem do core para essas vistas
-  const [moreKind, setMoreKind] = useState('')
-  const [group, setGroup] = useState<AttributeGroup>('physical')
+  const [moreKind, setMoreKind] = useScreenState('moreKind', '')
+  const [group, setGroup] = useScreenState<AttributeGroup>('group', 'physical')
   const [more, setMore] = useState<Map<number, SquadMore>>(new Map())
   const [attributes, setAttributes] = useState<Map<number, SquadAttributes['attributes']>>(new Map())
-  const [selected, setSelected] = useState(0)
+  const [selected, setSelected] = useScreenState('selected', 0)
   const [tactics, setTactics] = useState<ClubTactics | null>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const mine = game.mode === 'game' && game.info?.club.id === id

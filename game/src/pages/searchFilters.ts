@@ -1,3 +1,4 @@
+import type { MarketStatus } from '../bindings/MarketStatus'
 import type { PersonKind } from '../bindings/PersonKind'
 import type { Position } from '../bindings/Position'
 import type { SearchQuery } from '../bindings/SearchQuery'
@@ -25,6 +26,30 @@ export const SIDES: { key: Side; label: string }[] = [
   { key: 'left', label: 'Esquerda' },
   { key: 'center', label: 'Centro' },
   { key: 'right', label: 'Direita' },
+]
+
+// Situação no mercado (o antigo "Vêr" da pesquisa de jogadores)
+export type Status = 'all' | MarketStatus
+export const STATUSES: { key: Status; label: string }[] = [
+  { key: 'all', label: 'Todos' },
+  { key: 'transfer', label: 'Listados para transferência' },
+  { key: 'loan', label: 'Listados para empréstimo' },
+  { key: 'free', label: 'Sem contrato' },
+]
+
+// O cargo na pesquisa de staff (`jobs.id`; quem está sem clube guarda o último)
+export const JOBS: { key: string; label: string }[] = [
+  { key: '', label: 'Todos os cargos' },
+  { key: '5', label: 'Treinador' },
+  { key: '6', label: 'Auxiliar Técnico' },
+  { key: '7', label: 'Treinador do Time B' },
+  { key: '8', label: 'Preparador' },
+  { key: '9', label: 'Olheiro' },
+  { key: '10', label: 'Fisioterapeuta' },
+  { key: '3', label: 'Diretor de Futebol' },
+  { key: '12', label: 'Jogador/Treinador' },
+  { key: '13', label: 'Jogador/Preparador' },
+  { key: '14', label: 'Jogador/Fisioterapeuta' },
 ]
 
 /** Atributos da aba Atributos dos filtros de staff, por ordem alfabética e com os nomes do perfil
@@ -67,6 +92,11 @@ export type Filters = {
   attributes: Record<string, number>
   /** O "Igualar": quantos mínimos têm de bater (null = todos). */
   needed: number | null
+  /** Jogadores: a situação no mercado. */
+  status: Status
+  /** Staff: só os sem clube, e o cargo ('' = todos). */
+  noClub: boolean
+  job: string
 }
 
 export const EMPTY_FILTERS: Filters = {
@@ -81,6 +111,9 @@ export const EMPTY_FILTERS: Filters = {
   ownSquad: true,
   attributes: {},
   needed: null,
+  status: 'all',
+  noClub: false,
+  job: '',
 }
 
 /** `own`: o clube do treinador (para o "Incluir Plantel"). */

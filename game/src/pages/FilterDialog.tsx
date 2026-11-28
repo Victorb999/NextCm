@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { NationOption } from '../bindings/NationOption'
-import { AGE_BANDS, EMPTY_FILTERS, POSITION_GROUPS, SIDES, filterAttributes, type Filters } from './searchFilters'
+import { AGE_BANDS, EMPTY_FILTERS, JOBS, POSITION_GROUPS, SIDES, STATUSES, filterAttributes, type Filters } from './searchFilters'
 
 function Option({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: ReactNode }) {
   return (
@@ -217,6 +217,39 @@ export default function FilterDialog({
                 </Option>
               ))}
             </Row>
+            {players ? (
+              <Row label="Mercado">
+                {STATUSES.map((st) => (
+                  <Option key={st.key} selected={f.status === st.key} onClick={() => set({ status: st.key })}>
+                    {st.key === 'all' ? 'Qualquer' : st.label}
+                  </Option>
+                ))}
+              </Row>
+            ) : (
+              <>
+                <Row label="Clube">
+                  <Option selected={!f.noClub} onClick={() => set({ noClub: false })}>
+                    Qualquer
+                  </Option>
+                  <Option selected={f.noClub} onClick={() => set({ noClub: true })}>
+                    Sem clube
+                  </Option>
+                </Row>
+                <Row label="Cargo">
+                  <select
+                    value={f.job}
+                    onChange={(e) => set({ job: e.target.value })}
+                    className={`h-8 rounded-[4px] border bg-cm-dlg px-2 outline-none ${f.job ? 'border-cm-yellow text-cm-yellow' : 'border-cm-dlgline text-cm-dlgtext'}`}
+                  >
+                    {JOBS.map((j) => (
+                      <option key={j.key} value={j.key}>
+                        {j.key ? j.label : 'Qualquer'}
+                      </option>
+                    ))}
+                  </select>
+                </Row>
+              </>
+            )}
             {players && (
               <>
                 <Row label="Posição">

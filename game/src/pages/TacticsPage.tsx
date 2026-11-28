@@ -34,7 +34,7 @@ import {
 } from '../tactics'
 import { initials } from '../format'
 import { useGame } from '../game'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 import { BENCH, sameSpot, selectionOf, swap, useDragSwap, type Spot } from '../selection'
 
 /**
@@ -62,7 +62,7 @@ export default function TacticsPage({ id }: { id: number }) {
   // Jogador com o diálogo das instruções individuais aberto
   const [ordersFor, setOrdersFor] = useState<TacticPlayer | null>(null)
   // O Vêr: o que a coluna da direita da lista mostra (posição, condição, golos, instruções...)
-  const [view, setView] = useState<TacticsView>('position')
+  const [view, setView] = useScreenState<TacticsView>('view', 'position')
   // O Último Jogo aberto (a escalação do último jogo do clube)
   const [last, setLast] = useState<LastLineup | null>(null)
   const openLast = () =>

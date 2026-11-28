@@ -6,7 +6,7 @@ import { BottomBar, Empty, ErrorBox, PurpleMenu, ScreenHeader } from '../compone
 import { initials, shortListName } from '../format'
 import { surname } from '../tactics'
 import { useGame } from '../game'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 
 // "Números Plantel", como no CM: escolher um jogador e clicar num número livre da grelha
 // (só na pré-época ou para quem não tem número: a regra está no core).
@@ -93,7 +93,7 @@ export default function SquadNumbersPage() {
   const [numbers, setNumbers] = useState<Map<number, number | null>>(new Map())
   const [selected, setSelected] = useState<number | null>(null)
   const [view, setView] = useState<View>('all')
-  const [criterion, setCriterion] = useState<Criterion>('position')
+  const [criterion, setCriterion] = useScreenState<Criterion>('criterion', 'position')
   const [error, setError] = useState<string | null>(null)
 
   const reset = (s: SquadNumbers) => {

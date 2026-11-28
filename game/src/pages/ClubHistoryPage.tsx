@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { api } from '../api'
 import type { ClubProfile } from '../bindings/ClubProfile'
 import { BottomBar, Empty, ErrorBox, Link, PanelTitle, ScreenHeader, Tabs } from '../components/Screen'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 
 const TABS = [
   { key: 'competitions', label: 'Competições' },
@@ -67,7 +67,7 @@ export default function ClubHistoryPage({ id }: { id: number }) {
   useEscBack()
   const [club, setClub] = useState<ClubProfile | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState('competitions')
+  const [tab, setTab] = useScreenState('tab', 'competitions')
 
   useLoad(() => api.getClub(id), [id], setClub, setError)
 

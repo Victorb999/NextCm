@@ -2,20 +2,19 @@ import { useLoad } from '../useLoad'
 import { ChevronDown, Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import type { MarketStatus } from '../bindings/MarketStatus'
 import type { NationOption } from '../bindings/NationOption'
 import type { PersonKind } from '../bindings/PersonKind'
 import type { PersonSummary } from '../bindings/PersonSummary'
 import type { SearchResult } from '../bindings/SearchResult'
 import type { SearchSort } from '../bindings/SearchSort'
 import ScoutPanel from '../components/ScoutPanel'
-import { BottomBar, ErrorBox, Link, PurpleMenu, ScreenHeader, Tabs } from '../components/Screen'
+import { BottomBar, ErrorBox, Link, ScreenHeader, Tabs } from '../components/Screen'
 import { money } from '../format'
 import { useGame } from '../game'
 import { useNav } from '../nav'
 import FilterDialog from './FilterDialog'
 import ListFileButtons from '../components/ListFileButtons'
-import { EMPTY_FILTERS, describe, toQuery, type Filters } from './searchFilters'
+import { EMPTY_FILTERS, JOBS, STATUSES, describe, toQuery, type Filters } from './searchFilters'
 import { InfBadge } from '../components/SquadTable'
 
 const PAGE_SIZE = 100
@@ -41,35 +40,6 @@ function useDebounced<T>(value: T, ms: number) {
   }, [value, ms])
   return debounced
 }
-
-// O "Vêr" da pesquisa: situação no mercado
-type Status = 'all' | MarketStatus
-const STATUSES: { key: Status; label: string }[] = [
-  { key: 'all', label: 'Todos' },
-  { key: 'transfer', label: 'Listados para transferência' },
-  { key: 'loan', label: 'Listados para empréstimo' },
-  { key: 'free', label: 'Sem contrato' },
-]
-
-// A Pesquisa Staff: o Vêr (todos ou só os sem clube) e o cargo (`jobs.id`; quem está sem clube
-// guarda o último)
-const STAFF_STATUSES: { key: 'all' | 'free'; label: string }[] = [
-  { key: 'all', label: 'Todos' },
-  { key: 'free', label: 'Sem clube' },
-]
-const JOBS: { key: string; label: string }[] = [
-  { key: '', label: 'Todos os cargos' },
-  { key: '5', label: 'Treinador' },
-  { key: '6', label: 'Auxiliar Técnico' },
-  { key: '7', label: 'Treinador do Time B' },
-  { key: '8', label: 'Preparador' },
-  { key: '9', label: 'Olheiro' },
-  { key: '10', label: 'Fisioterapeuta' },
-  { key: '3', label: 'Diretor de Futebol' },
-  { key: '12', label: 'Jogador/Treinador' },
-  { key: '13', label: 'Jogador/Preparador' },
-  { key: '14', label: 'Jogador/Fisioterapeuta' },
-]
 
 function Row({
   p,
@@ -187,9 +157,6 @@ export default function SearchPage({ active }: { active: boolean }) {
   }
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
   const [sort, setSort] = useState<SearchSort>('value')
-  const [status, setStatus] = useState<Status>('all')
-  const [staffStatus, setStaffStatus] = useState<'all' | 'free'>('all')
-  const [job, setJob] = useState('')
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState(0)
   const [dialog, setDialog] = useState(false)
@@ -218,13 +185,13 @@ export default function SearchPage({ active }: { active: boolean }) {
     goPage(0)
   }
 
-  const { nationId, age, positionGroup, side, expiring, injured, interested, ownSquad, attributes, needed } = filters
+  const { nationId, age, positionGroup, side, expiring, injured, interested, ownSquad, attributes, needed, status, noClub, job } = filters
   const own = game.info?.club.id
   // Sem nome, filtro, "Vêr" ou Lista Preferencial a tela fica vazia: só se procura com critérios
   const idle =
     !shortlist &&
     (status === 'all' || kind !== 'players') &&
-    (kind !== 'staff' || (staffStatus === 'all' && !job)) &&
+    (kind !== 'staff' || (!noClub && !job)) &&
     !debouncedText.trim() &&
     nationId === null &&
     age === null &&
@@ -255,12 +222,15 @@ export default function SearchPage({ active }: { active: boolean }) {
           ownSquad,
           attributes,
           needed,
+          status,
+          noClub,
+          job,
         },
         kind,
         own,
       ),
       status: shortlist ? ('shortlist' as const) : status === 'all' || kind !== 'players' ? undefined : status,
-      ...(kind === 'staff' ? { noClub: staffStatus === 'free' || undefined, job: job ? Number(job) : undefined } : {}),
+      ...(kind === 'staff' ? { noClub: noClub || undefined, job: job ? Number(job) : undefined } : {}),
       sort,
       limit: PAGE_SIZE,
       offset: page * PAGE_SIZE,
@@ -290,7 +260,7 @@ export default function SearchPage({ active }: { active: boolean }) {
     own,
     kind,
     status,
-    staffStatus,
+    noClub,
     job,
     sort,
     page,
@@ -343,7 +313,7 @@ export default function SearchPage({ active }: { active: boolean }) {
   // Os filtros ativos, em etiquetas na barra roxa
   const chips = [
     status !== 'all' && players ? STATUSES.find((s) => s.key === status)!.label : null,
-    kind === 'staff' && staffStatus === 'free' ? 'Sem clube' : null,
+    kind === 'staff' && noClub ? 'Sem clube' : null,
     kind === 'staff' && job ? (JOBS.find((j) => j.key === job)?.label ?? null) : null,
     ...describe(filters, nationName).split(' · '),
   ].filter((t): t is string => !!t && t !== 'Todos')
@@ -375,57 +345,6 @@ export default function SearchPage({ active }: { active: boolean }) {
             <button className={barButton} onClick={() => setDialog(true)}>
               Filtros <ChevronDown size={14} />
             </button>
-            {kind === 'players' && (
-              <PurpleMenu
-                label="Ver"
-                options={STATUSES}
-                value={status}
-                onChange={(s) => {
-                  setStatus(s)
-                  goPage(0)
-                }}
-                buttonClass={barButton}
-                trigger={
-                  <>
-                    Ver <ChevronDown size={14} />
-                  </>
-                }
-              />
-            )}
-            {kind === 'staff' && (
-              <>
-                <PurpleMenu
-                  label="Ver"
-                  options={STAFF_STATUSES}
-                  value={staffStatus}
-                  onChange={(s) => {
-                    setStaffStatus(s)
-                    goPage(0)
-                  }}
-                  buttonClass={barButton}
-                  trigger={
-                    <>
-                      Ver <ChevronDown size={14} />
-                    </>
-                  }
-                />
-                <PurpleMenu
-                  label="Cargo"
-                  options={JOBS}
-                  value={job}
-                  onChange={(j) => {
-                    setJob(j)
-                    goPage(0)
-                  }}
-                  buttonClass={barButton}
-                  trigger={
-                    <>
-                      Cargo <ChevronDown size={14} />
-                    </>
-                  }
-                />
-              </>
-            )}
             <label className="ml-1 flex items-center gap-2 text-[13px] font-semibold text-white">
               Nome:
               <input
@@ -449,9 +368,6 @@ export default function SearchPage({ active }: { active: boolean }) {
                 className={barButton}
                 title="Tirar todos os filtros"
                 onClick={() => {
-                  setStatus('all')
-                  setStaffStatus('all')
-                  setJob('')
                   applyFilters(EMPTY_FILTERS)
                   nameRef.current?.focus()
                 }}

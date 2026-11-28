@@ -154,6 +154,8 @@ impl Game {
                     "loan" => "Empréstimo".into(),
                     "release" => "Dispensado".into(),
                     _ if fee > 0 => money_text(fee),
+                    // Sem valor e de outro clube: entrou numa troca
+                    "transfer" => "Troca".into(),
                     _ => "Livre".into(),
                 },
             });

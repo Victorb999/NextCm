@@ -11,7 +11,7 @@ import { ProgramDialog } from '../components/TrainingDialogs'
 import type { AreaStrength } from '../bindings/AreaStrength'
 import { money } from '../format'
 import { useGame } from '../game'
-import { useNav } from '../nav'
+import { useNav, useScreenState } from '../nav'
 import { ATTRIBUTE_GROUPS, FILTER_OPTIONS, NO_FILTER, nameClass, passes, squadName, type AttributeGroup, type Filter } from '../squad'
 
 // "<Clube> - Treinos", como no CM: uma aba com todos e uma por programa (com quantos
@@ -45,7 +45,7 @@ export default function TrainingPage() {
   const [assign, setAssign] = useState<Map<number, number>>(new Map())
   const [coachAreas, setCoachAreas] = useState<Map<number, boolean[]>>(new Map())
   const [strength, setStrength] = useState<AreaStrength[]>([])
-  const [tab, setTab] = useState('all')
+  const [tab, setTab] = useScreenState('tab', 'all')
   const [filter, setFilter] = useState<Filter>(NO_FILTER)
   const [selected, setSelected] = useState(0)
   const [dialog, setDialog] = useState<Dialog>(null)
@@ -153,8 +153,8 @@ export default function TrainingPage() {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const [columns, setColumns] = useState<'general' | 'attributes'>('general')
-  const [group, setGroup] = useState<AttributeGroup>('physical')
+  const [columns, setColumns] = useScreenState<'general' | 'attributes'>('columns', 'general')
+  const [group, setGroup] = useScreenState<AttributeGroup>('group', 'physical')
   const [attributes, setAttributes] = useState<Map<number, SquadAttributes['attributes']>>(new Map())
   const clubId = view?.club.id
   useEffect(() => {

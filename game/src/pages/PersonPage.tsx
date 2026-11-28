@@ -26,7 +26,7 @@ import TransferTab, { OfferButtons } from '../components/TransferTab'
 import { compareFirst, setCompareFirst } from '../compare'
 import { personActions, takePendingAct } from '../personActions'
 import { useGame } from '../game'
-import { useNav } from '../nav'
+import { useNav, useScreenState } from '../nav'
 import { money } from '../format'
 import type { DealTerms } from '../bindings/DealTerms'
 import type { LoanTerms } from '../bindings/LoanTerms'
@@ -46,7 +46,7 @@ export default function PersonPage({ id, tab: startTab }: { id: number; tab?: st
   const game = useGame()
   const [person, setPerson] = useState<PersonProfile | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState(startTab ?? 'profile')
+  const [tab, setTab] = useScreenState('tab', startTab ?? 'profile')
   const [confirm, setConfirm] = useState(false)
   const [report, setReport] = useState<'medical' | 'fitness' | null>(null)
   const [discipline, setDiscipline] = useState(false)
@@ -312,7 +312,7 @@ export default function PersonPage({ id, tab: startTab }: { id: number; tab?: st
                       disabled: !person?.status,
                     }
                   : t.key === 'scout'
-                    ? { ...t, disabled: !person?.scoutCard }
+                    ? { ...t, disabled: !person?.scoutCard && !person?.staffReports.length }
                     : t.key === 'contract' && !person?.player
                       ? { ...t, label: 'Contrato' }
                       : t,

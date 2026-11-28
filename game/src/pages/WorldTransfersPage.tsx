@@ -6,7 +6,7 @@ import type { WorldTransfers } from '../bindings/WorldTransfers'
 import { BottomBar, Empty, Link, PurpleMenu, ScreenHeader, type MenuOption } from '../components/Screen'
 import { cmDate, money, ymd } from '../format'
 import { useGame } from '../game'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 
 // "Transferências" do menu do treinador, como no CM: os negócios do mundo mês a mês, com a
 // data, o jogador, o clube de origem, o destino e o valor (os mais caros primeiro).
@@ -36,11 +36,11 @@ export default function WorldTransfersPage() {
   const nav = useNav()
   const game = useGame()
   useEscBack()
-  const [month, setMonth] = useState(() => (game.info?.date ?? '2025-07-01').slice(0, 7))
-  const [page, setPage] = useState(0)
+  const [month, setMonth] = useScreenState('month', () => (game.info?.date ?? '2025-07-01').slice(0, 7))
+  const [page, setPage] = useScreenState('page', 0)
   const [data, setData] = useState<WorldTransfers | null>(null)
   // O Vêr do CM: todos os negócios ou só um tipo
-  const [kind, setKind] = useState<string | null>(null)
+  const [kind, setKind] = useScreenState<string | null>('kind', null)
   useEffect(() => {
     api.worldTransfers(month, page, kind).then(setData, () => setData(null))
   }, [month, page, kind])

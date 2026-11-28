@@ -43,6 +43,10 @@ retired: string | null,
  */
 scoutCard: ScoutCard | null, 
 /**
+ * Num jogo em curso: os últimos cartões dos preparadores sobre ele (aba Relatórios).
+ */
+staffReports: Array<ScoutCard>, 
+/**
  * Condição, moral, lesão e castigos num jogo em curso (só jogadores de clubes vivos).
  */
 status: PlayerStatus | null, 

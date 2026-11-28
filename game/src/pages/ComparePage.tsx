@@ -6,7 +6,7 @@ import type { PersonProfile } from '../bindings/PersonProfile'
 import CompareRadar from '../components/CompareRadar'
 import { BottomBar, Link, Panel, ScreenHeader, Tabs } from '../components/Screen'
 import { cmDate, money, wage } from '../format'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 
 // Comparar Jogadores (3.19.1, item 21): a organização do FM08 (dados dos dois no topo e, por baixo, os
 // atributos em Técnicos / Mentais / Físicos com barras, o radar da Visão Geral ou as estatísticas), no visual do CM 01/02.
@@ -96,7 +96,7 @@ export default function ComparePage({ a, b }: { a: number; b: number }) {
   const nav = useNav()
   useEscBack()
   const [people, setPeople] = useState<[PersonProfile, PersonProfile] | null>(null)
-  const [tab, setTab] = useState('attributes')
+  const [tab, setTab] = useScreenState('tab', 'attributes')
   useEffect(() => {
     Promise.all([api.getPerson(a), api.getPerson(b)]).then(
       ([x, y]) => setPeople([x, y]),

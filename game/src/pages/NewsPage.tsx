@@ -14,7 +14,7 @@ import { BottomBar, Empty, Panel, ScreenHeader, Tabs } from '../components/Scree
 import { OfferButtons } from '../components/TransferTab'
 import { partLabel, ymd } from '../format'
 import { useGame } from '../game'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 import { setPendingAct } from '../personActions'
 
 const TABS = [
@@ -122,7 +122,7 @@ export default function NewsPage({ latest, id }: { latest?: boolean; id?: number
   const nav = useNav()
   useEscBack()
   const [news, setNews] = useState<NewsItem[]>([])
-  const [tab, setTab] = useState('all')
+  const [tab, setTab] = useScreenState('tab', 'all')
   // Ao voltar (de um nome clicado numa notícia), abre na que estava aberta
   const [selected, setSelected] = useState<number | null>(id ?? null)
   const [subsOpen, setSubsOpen] = useState(false)

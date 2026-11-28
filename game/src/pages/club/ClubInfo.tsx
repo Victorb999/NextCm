@@ -1,17 +1,16 @@
-import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ClubProfile } from '../../bindings/ClubProfile'
 import FinancesPanel, { type FinanceView } from '../../components/FinancesPanel'
 import NationFlag from '../../components/NationFlag'
 import { Link, PanelTitle, PurpleMenu } from '../../components/Screen'
 import { money } from '../../format'
-import { useNav } from '../../nav'
+import { useNav, useScreenState } from '../../nav'
 import { financesLabel, INFO_VIEWS } from './squadView'
 
 /** "Finanças & Info" do CM: o Ver ▾ escolhe a Informação Geral (dados do clube e o staff) ou
  * as Finanças, Receitas e Despesas. */
 export function Info({ c, mine }: { c: ClubProfile; mine: boolean }) {
-  const [view, setView] = useState<'info' | FinanceView>('info')
+  const [view, setView] = useScreenState<'info' | FinanceView>('clubInfo', 'info')
   const menu = (
     <div className="px-2 pb-1 pt-2">
       <PurpleMenu label="Ver" options={INFO_VIEWS} value={view} onChange={setView} />

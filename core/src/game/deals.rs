@@ -936,6 +936,8 @@ impl Game {
         let until = self.loan_terms_start(person, parent, to, terms, &season_end)?;
         self.world.conn.execute("UPDATE people SET club_id = ?, club_joined = ? WHERE id = ?", params![to, self.date, person])?;
         self.world.conn.execute("DELETE FROM transfer_list WHERE person_id = ?", [person])?;
+        // Emprestado das reservas: no clube que o recebe joga pelo plantel principal
+        self.squads.states.entry(person).or_default().reserve = false;
         self.number_after_move(person, Some(to))?;
         self.ask_number(person, Some(to))?;
         self.log_transfer(person, Some(parent), Some(to), 0, "loan")?;
@@ -1565,6 +1567,14 @@ impl Game {
                     if !self.wants_exchange(seller, &xf)? {
                         return Err(Error::Invalid(format!(
                             "O {} não tem interesse num negócio que envolva troca de jogadores.",
+                            self.club(seller).short_name
+                        )));
+                    }
+                    // O da troca também tem de querer ir: a mesma conta de quando é vendido
+                    if personality::move_steps_down(&self.player_move(x, xf.ca, xf.age, xf.ambition, self.club_id, seller)?) {
+                        return Err(Error::Invalid(format!(
+                            "{} se recusa a entrar na troca: não quer ir para o {}, que vê como um passo atrás na carreira.",
+                            self.person_name(x)?,
                             self.club(seller).short_name
                         )));
                     }
@@ -3174,6 +3184,41 @@ mod tests {
         }
         assert_eq!(g.transfer_view(haggle).unwrap().offer.map(|o| o.status), None, "não negociável: recusa em vez de contrapor");
         assert!(g.news().iter().any(|n| n.body.contains("não negociável")));
+        drop(g);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exchange_player_can_refuse() {
+        let Some(path) = crate::World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = crate::TempDir::new(format!("nextcm-troca-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let new = crate::NewGame {
+            save_name: "Troca".into(),
+            first_name: "Victor".into(),
+            last_name: "Araujo".into(),
+            birth_date: None,
+            nation_id: None,
+            club_id: PALMEIRAS,
+            leagues: Vec::new(),
+            start: Default::default(),
+            license: 0,
+            real_players: true,
+            masking: true,
+            experience: 0,
+            favourite_club: None,
+        };
+        let mut g = Game::create(&path, &dir, &new, 5).unwrap();
+        g.world.conn.execute("UPDATE clubs SET cash = 200000000 WHERE id = ?", [PALMEIRAS]).unwrap();
+        g.refresh_budgets().unwrap();
+        let (target, ask) = for_sale(&g)[0];
+        let x = g.exchange_candidates(target).unwrap().first().expect("alguém para a troca").id;
+        // Um clube muito menor e um jogador ambicioso: ele não aceita ir
+        let seller = g.facts(target).unwrap().unwrap().club.unwrap();
+        g.world.conn.execute("UPDATE clubs SET reputation = 1 WHERE id = ?", [seller]).unwrap();
+        g.world.conn.execute("UPDATE people SET ambition = 20 WHERE id = ?", [x]).unwrap();
+        let err = g.make_offer(target, &DealTerms { fee: ask, exchange: Some(x), ..Default::default() }).unwrap_err();
+        assert!(err.to_string().contains("se recusa a entrar na troca"), "{err}");
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }

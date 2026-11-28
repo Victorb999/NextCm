@@ -14,7 +14,7 @@ import { BottomBar, Empty, ErrorBox, Link, Panel, ScreenHeader, Tabs } from '../
 import { continentPt } from '../continents'
 import { matchDate } from '../format'
 import { useGame } from '../game'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 import { ZONE_COLOURS, zoneAt } from '../zones'
 import AwardsPanel from './competition/AwardsPanel'
 import StatsPanel from './competition/StatsPanel'
@@ -449,7 +449,7 @@ export default function CompetitionPage({ id, initialTab }: { id: number; initia
   const [stages, setStages] = useState<StageView[]>([])
   const [fixtures, setFixtures] = useState<Fixture[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState(initialTab ?? 'table')
+  const [tab, setTab] = useScreenState('tab', initialTab ?? 'table')
 
   useEffect(() => {
     api.getCompetition(id).then(
@@ -460,7 +460,7 @@ export default function CompetitionPage({ id, initialTab }: { id: number; initia
       },
       (e) => setError(String(e)),
     )
-  }, [id, initialTab])
+  }, [id, initialTab, setTab])
 
   // Classificação e calendário reais (só nas competições vivas do jogo); recarrega a cada dia
   const date = game.info?.date
@@ -475,7 +475,7 @@ export default function CompetitionPage({ id, initialTab }: { id: number; initia
       },
       () => {},
     )
-  }, [id, date, initialTab])
+  }, [id, date, initialTab, setTab])
 
   const own = game.info?.club.id
   const where: ReactNode = comp?.nation ? (

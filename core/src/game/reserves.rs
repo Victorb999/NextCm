@@ -427,6 +427,16 @@ mod tests {
         }
         assert!(refused);
         assert_eq!(squad.iter().filter(|id| !g.squads.state(**id).reserve).count(), MIN_FIRST_TEAM);
+        // Vendido (ou emprestado) das reservas: no clube novo joga pelo plantel principal
+        const FLAMENGO: i32 = 3675;
+        let kind = g.kind_of(FLAMENGO).unwrap();
+        let sold = *reserves.iter().find(|id| !g.is_ghost(**id) && **id != *squad.last().unwrap()).unwrap();
+        g.execute_move(sold, Some(PALMEIRAS), Some(FLAMENGO), 1_000_000, 10_000, 2, "transfer", kind).unwrap();
+        assert!(!g.squads.state(sold).reserve);
+        // Um save em que ficou marcado nas reservas no clube novo: corrige ao carregar
+        let stuck: i32 =
+            g.world.conn.query_row("SELECT id FROM people WHERE club_id = ? AND is_player = 1 LIMIT 1", [FLAMENGO], |r| r.get(0)).unwrap();
+        g.squads.states.entry(stuck).or_default().reserve = true;
         // Grava e carrega: as reservas ficam
         let reserved = *squad.last().unwrap();
         g.save().unwrap();
@@ -434,6 +444,7 @@ mod tests {
         drop(g);
         let g = Game::load(&file).unwrap();
         assert!(g.squads.state(reserved).reserve);
+        assert!(!g.squads.state(stuck).reserve, "as reservas só no clube do treinador");
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }

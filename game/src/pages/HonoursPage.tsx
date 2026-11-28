@@ -5,7 +5,7 @@ import type { HonourAward } from '../bindings/HonourAward'
 import type { HonoursBoard } from '../bindings/HonoursBoard'
 import type { ClubRef } from '../bindings/ClubRef'
 import { BottomBar, Empty, Link, PurpleMenu, ScreenHeader, type MenuOption } from '../components/Screen'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 
 // "Quadro de Honra" das Opções Jogo: os campeões e os vices de cada competição viva num ano,
 // por país ou as internacionais de clubes, com o Melhor Jogador, o Artilheiro e a Bola de Ouro.
@@ -13,8 +13,8 @@ import { useEscBack, useNav } from '../nav'
 export default function HonoursPage() {
   const nav = useNav()
   useEscBack()
-  const [group, setGroup] = useState<number | null>(null)
-  const [year, setYear] = useState<number | null>(null)
+  const [group, setGroup] = useScreenState<number | null>('group', null)
+  const [year, setYear] = useScreenState<number | null>('year', null)
   const [data, setData] = useState<HonoursBoard | null>(null)
   useEffect(() => {
     api.honoursBoard(group, year).then(setData, () => setData(null))

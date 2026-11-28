@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { ClubListItem } from '../bindings/ClubListItem'
+import type { CompetitionListItem } from '../bindings/CompetitionListItem'
 import type { NationOption } from '../bindings/NationOption'
 import type { ScoutFind } from '../bindings/ScoutFind'
 import type { ScoutList } from '../bindings/ScoutList'
@@ -14,13 +15,14 @@ import { ErrorBox, Link, PanelTitle, PurpleMenu } from './Screen'
 // Aba "Olheiro #N" da Pesquisa Jogador & Staff: a tarefa do olheiro ("Designar Olheiro") e os
 // jogadores que ele já observou, com a recomendação em estrelas. As regras ficam no core.
 
-type Kind = 'club' | 'opponent' | 'youth' | 'nation' | 'region'
+type Kind = 'club' | 'opponent' | 'youth' | 'nation' | 'region' | 'competition'
 const TASKS: { key: Kind; label: string }[] = [
   { key: 'club', label: 'Clube' },
   { key: 'opponent', label: 'Próximo Adversário' },
   { key: 'youth', label: 'Jogadores Jovens' },
   { key: 'nation', label: 'País' },
   { key: 'region', label: 'Região' },
+  { key: 'competition', label: 'Competição' },
 ]
 const REGIONS = [
   { id: 5, name: 'América do Sul' },
@@ -56,7 +58,7 @@ const ORDER: Record<SortKey, (a: ScoutFind, b: ScoutFind) => number> = {
   value: (a, b) => (b.value ?? -1) - (a.value ?? -1),
 }
 
-/** Escolher o alvo de uma tarefa: um clube (pelo nome), um país ou uma região. */
+/** Escolher o alvo de uma tarefa: um clube ou uma competição (pelo nome), um país ou uma região. */
 function TargetDialog({
   kind,
   nations,
@@ -70,6 +72,10 @@ function TargetDialog({
 }) {
   const [text, setText] = useState('')
   const [clubs, setClubs] = useState<ClubListItem[]>([])
+  const [comps, setComps] = useState<CompetitionListItem[]>([])
+  useEffect(() => {
+    if (kind === 'competition') api.listCompetitions().then(setComps, () => setComps([]))
+  }, [kind])
   useEffect(() => {
     if (kind !== 'club') return
     const t = setTimeout(() => {
@@ -80,19 +86,31 @@ function TargetDialog({
   const items: { id: number; label: string; detail?: string }[] =
     kind === 'club'
       ? clubs.map((c) => ({ id: c.club.id, label: c.club.name, detail: [c.division, c.nation].filter(Boolean).join(' · ') }))
-      : kind === 'nation'
-        ? nations.map((n) => ({ id: n.id, label: n.name }))
-        : REGIONS.map((r) => ({ id: r.id, label: r.name }))
-  const title = kind === 'club' ? 'Observar Clube' : kind === 'nation' ? 'Observar País' : 'Observar Região'
+      : kind === 'competition'
+        ? comps
+            .filter((c) => c.name.toLowerCase().includes(text.trim().toLowerCase()))
+            .sort((a, b) => b.reputation - a.reputation)
+            .map((c) => ({ id: c.id, label: c.name, detail: c.nation ?? (c.kind === 'national' ? 'Seleções' : undefined) }))
+        : kind === 'nation'
+          ? nations.map((n) => ({ id: n.id, label: n.name }))
+          : REGIONS.map((r) => ({ id: r.id, label: r.name }))
+  const title =
+    kind === 'club'
+      ? 'Observar Clube'
+      : kind === 'competition'
+        ? 'Observar Competição'
+        : kind === 'nation'
+          ? 'Observar País'
+          : 'Observar Região'
   return (
     <Overlay>
       <DialogFrame title={title} width={520} onCancel={onCancel}>
-        {kind === 'club' && (
+        {(kind === 'club' || kind === 'competition') && (
           <input
             autoFocus
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Nome do clube"
+            placeholder={kind === 'club' ? 'Nome do clube' : 'Nome da competição'}
             className="mb-2 h-7 w-full border border-[#1d3a1f] bg-black px-2 text-[15px] text-cm-yellow outline-none"
           />
         )}

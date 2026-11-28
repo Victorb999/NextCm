@@ -1,7 +1,8 @@
 //! O relatório completo do olheiro (o "Report Card" do FM08): quando chega o relatório de um
 //! Observar Jogador, o olheiro escreve um cartão com a melhor posição, a habilidade e o potencial
 //! (em estrelas, contra o elenco e a liga do clube), o caráter, os pontos fortes e fracos, se ele
-//! viria e quando, e a recomendação. Fica guardado (o último por jogador) e aparece na aba
+//! viria e quando, e a recomendação. Sobre um jogador do elenco (o cartão do preparador), em vez
+//! da transferência vem o treino, e a recomendação diz se ele é bom. Fica guardado (o último por jogador) e aparece na aba
 //! Relatórios do perfil; a mensagem traz só o resumo.
 
 use rusqlite::{OptionalExtension, params};
@@ -215,6 +216,8 @@ impl Game {
         let first = name.split_whitespace().last().unwrap_or(&name).to_string();
         let scout_short = scout_name.split_whitespace().last().unwrap_or(scout_name).to_string();
         let level = self.squad_level()?;
+        let own =
+            conn.query_row("SELECT club_id FROM people WHERE id = ?", [person], |r| r.get::<_, Option<i32>>(0))? == Some(self.club_id);
         let (stars, age, room, seen) = self.judge_seen(person, judgement, potential, level)?;
         let stars = stars as u8;
         let mut sections = Vec::new();
@@ -331,9 +334,12 @@ impl Game {
         )?;
         let mine = (det + pro) as f64;
         lines.push(if squad >= 28.0 && mine >= squad - 2.0 {
-            format!("{scout_short} acha que o elenco é muito dedicado e que {first} deve se encaixar bem no grupo.")
+            let fit = if own { "se encaixa bem" } else { "deve se encaixar bem" };
+            format!("{scout_short} acha que o elenco é muito dedicado e que {first} {fit} no grupo.")
         } else if mine + 6.0 < squad {
             format!("{scout_short} teme que {first} não se encaixe num grupo tão dedicado.")
+        } else if own {
+            format!("{scout_short} acha que {first} se dá bem com o grupo.")
         } else {
             format!("{scout_short} não vê problemas para {first} se adaptar ao grupo.")
         });
@@ -380,6 +386,28 @@ impl Game {
                     vec![format!("{scout_name} não encontrou nenhum ponto fraco evidente em {first}.")],
                 ));
             }
+        }
+
+        // Do elenco: o treino (pelo profissionalismo) e se ele é bom
+        if own {
+            let (value, line) = if pro >= 15 {
+                ("Dedicado", format!("{scout_name} diz que {first} treina com muita dedicação."))
+            } else if pro <= 7 {
+                ("Preguiçoso", format!("{scout_name} reclama que {first} não se esforça muito nos treinos."))
+            } else {
+                ("Sem Comentários", format!("{scout_name} não tem nada a comentar sobre os treinos de {first}."))
+            };
+            sections.push(section("Treino", Some(value.into()), None, vec![line]));
+            let rec = if age <= 23 { ((stars as u32 + 2 * pot_stars as u32) as f64 / 3.0).round() as u8 } else { stars }.clamp(1, 5);
+            let line = match rec {
+                5 => format!("{scout_short} acredita que {first} é um jogador excepcional."),
+                4 => format!("{scout_short} acredita que {first} é um bom jogador."),
+                3 => format!("{scout_short} acha que {first} é um jogador razoável."),
+                2 => format!("{scout_short} acha que {first} é um jogador limitado."),
+                _ => format!("{scout_short} acha que {first} não tem nível para o elenco."),
+            };
+            sections.push(section("Recomendação", None, Some(rec), vec![line]));
+            return Ok(ScoutCard { scout: scout_name.into(), date: self.date.clone(), sections });
         }
 
         // Transferência: se viria, o valor e quando pode assinar um pré-contrato

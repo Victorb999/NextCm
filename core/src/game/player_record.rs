@@ -624,6 +624,8 @@ impl Game {
             let text = match kind.as_str() {
                 "loan" => "Empréstimo".to_string(),
                 "transfer" if fee > 0 => money_text(fee),
+                // Sem valor e de outro clube: entrou numa troca
+                "transfer" => "Troca".to_string(),
                 "return" => continue,
                 _ => "Livre".to_string(),
             };

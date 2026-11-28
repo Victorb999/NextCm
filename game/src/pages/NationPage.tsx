@@ -11,7 +11,7 @@ import { continentPt } from '../continents'
 import { FLAGS } from '../flags'
 
 const FLAGS_HAS = (name: string) => name in FLAGS
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 
 const TABS = [
   { key: 'clubs', label: 'Clubes' },
@@ -55,7 +55,7 @@ export default function NationPage({ id }: { id: number }) {
   useEscBack()
   const [nation, setNation] = useState<NationProfile | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState('clubs')
+  const [tab, setTab] = useScreenState('tab', 'clubs')
 
   useLoad(() => api.getNation(id), [id], setNation, setError)
 

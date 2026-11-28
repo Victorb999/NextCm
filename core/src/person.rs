@@ -155,6 +155,8 @@ pub struct PersonProfile {
     pub retired: Option<String>,
     /// Num jogo em curso: o último relatório completo do olheiro (aba Relatórios).
     pub scout_card: Option<crate::game::ScoutCard>,
+    /// Num jogo em curso: os últimos cartões dos preparadores sobre ele (aba Relatórios).
+    pub staff_reports: Vec<crate::game::ScoutCard>,
     /// Condição, moral, lesão e castigos num jogo em curso (só jogadores de clubes vivos).
     pub status: Option<crate::squad::PlayerStatus>,
     /// Num jogo em curso: o que o clube do treinador sabe dele (os atributos que não sabe vêm
@@ -415,6 +417,7 @@ impl World {
                         ghost: false,
                         retired: None,
                         scout_card: None,
+                        staff_reports: Vec::new(),
                         status: None,
                         knowledge: None,
                         report_on: None,
