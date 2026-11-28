@@ -27,6 +27,7 @@ mod clashes;
 mod clinch;
 mod club_moves;
 mod club_reputation;
+mod competition_records;
 mod competition_stats;
 mod competitions;
 mod contract_extras;
@@ -102,6 +103,7 @@ pub(crate) use board::max_wage_for;
 pub use board::{BoardConfidence, BoardView};
 pub use board_meeting::BoardRequest;
 pub use club_moves::{ClubMoves, MoveRow};
+pub use competition_records::{RecordCategory, RecordEntry};
 pub use competition_stats::{CompetitionStats, PlayerStatRow, RecentXg, TeamStatRow};
 pub use competitions::{GroupTable, KoRoundView, StageView, TieView};
 pub use contract_extras::ContractExtras;
@@ -1631,6 +1633,13 @@ impl Game {
             world.conn.execute_batch(staff_reports::STAFF_REPORTS_SCHEMA)?;
             world.conn.execute("UPDATE game SET version = 84", [])?;
             version = 84;
+        }
+        // Saves 84 da primeira versão do relatório (só texto, sem `card`): refazer a tabela
+        let has_card: i64 =
+            world.conn.query_row("SELECT COUNT(*) FROM pragma_table_info('staff_reports') WHERE name = 'card'", [], |r| r.get(0))?;
+        if version == 84 && has_card == 0 {
+            world.conn.execute_batch("DROP TABLE IF EXISTS staff_reports;")?;
+            world.conn.execute_batch(staff_reports::STAFF_REPORTS_SCHEMA)?;
         }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(

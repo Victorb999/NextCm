@@ -17,6 +17,7 @@ import { useGame } from '../game'
 import { useEscBack, useNav, useScreenState } from '../nav'
 import { ZONE_COLOURS, zoneAt } from '../zones'
 import AwardsPanel from './competition/AwardsPanel'
+import HistoryPanel from './competition/HistoryPanel'
 import StatsPanel from './competition/StatsPanel'
 
 const TABS = [
@@ -30,54 +31,6 @@ const TABS = [
 
 /** Cabeçalho de coluna roxo com letra amarela, como as tabelas do CM. */
 const TH = 'bg-cm-headdeep px-2 text-[11px] font-bold uppercase tracking-[0.1em] text-cm-yellow'
-
-function ClubLink({ club }: { club: ClubRef | null }) {
-  const nav = useNav()
-  if (!club) return <span className="text-cm-dim">-</span>
-  return (
-    <Link onClick={() => nav.go({ kind: 'club', id: club.id })} className="text-cm-magenta">
-      {club.shortName}
-    </Link>
-  )
-}
-
-function History({ c }: { c: CompetitionProfile }) {
-  if (c.history.length === 0) return <Empty>Sem histórico registrado.</Empty>
-  const head = ['Ano', 'Campeão', 'Vice', '3º']
-  return (
-    <Panel title="Histórico" className="flex-1">
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full border-collapse">
-          <thead className="sticky top-0 z-10">
-            <tr className="h-8">
-              {head.map((h) => (
-                <th key={h} className={`${TH} text-left`}>
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {c.history.map((h, i) => (
-              <tr key={i} className="h-[30px] text-[14.5px]">
-                <td className="w-20 px-2 font-semibold tabular-nums text-cm-yellow">{h.year ?? '-'}</td>
-                <td className="px-2">
-                  <ClubLink club={h.winner} />
-                </td>
-                <td className="px-2">
-                  <ClubLink club={h.runnerUp} />
-                </td>
-                <td className="px-2">
-                  <ClubLink club={h.third} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Panel>
-  )
-}
 
 const COLS = ['J', 'V', 'E', 'D', 'M', 'S', 'P']
 const values = (r: StandingRow) => [r.played, r.won, r.drawn, r.lost, r.goalsFor, r.goalsAgainst, r.points]
@@ -522,7 +475,7 @@ export default function CompetitionPage({ id, initialTab }: { id: number; initia
         {tab === 'results' && <Results fixtures={fixtures} own={own} />}
         {tab === 'stats' && <StatsPanel id={id} date={date} own={own} />}
         {tab === 'awards' && <AwardsPanel id={id} />}
-        {comp && tab === 'history' && <History c={comp} />}
+        {comp && tab === 'history' && <HistoryPanel c={comp} />}
       </div>
       <BottomBar onLeft={nav.canBack ? nav.back : undefined} onRight={nav.canForward ? nav.forward : undefined} />
     </div>

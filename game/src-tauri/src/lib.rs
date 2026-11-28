@@ -153,6 +153,7 @@ session_command!(match_sheet(id: i32) -> MatchSheet);
 session_command!(set_training(plan: TrainingPlan) -> TrainingView);
 session_command!(training_strength(coaches: Vec<CoachAreas>) -> Vec<AreaStrength>);
 session_command!(competition_awards(id: i32) -> Vec<AwardLine>);
+session_command!(competition_records(id: i32) -> Vec<nextcm_core::RecordCategory>);
 session_command!(transfer_view(id: i32) -> TransferView);
 session_command!(make_offer(id: i32, terms: DealTerms) -> TransferView);
 session_command!(exchange_candidates(id: i32) -> Vec<nextcm_core::ExchangeCandidate>);
@@ -419,6 +420,7 @@ pub fn run() {
             set_training,
             training_strength,
             competition_awards,
+            competition_records,
             transfer_view,
             make_offer,
             exchange_candidates,

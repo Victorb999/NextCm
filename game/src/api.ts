@@ -14,6 +14,7 @@ import type { LoanTerms } from './bindings/LoanTerms'
 import type { MatchSheet } from './bindings/MatchSheet'
 import type { AreaStrength } from './bindings/AreaStrength'
 import type { AwardLine } from './bindings/AwardLine'
+import type { RecordCategory } from './bindings/RecordCategory'
 import type { CoachAreas } from './bindings/CoachAreas'
 import type { TrainingPlan } from './bindings/TrainingPlan'
 import type { TrainingView } from './bindings/TrainingView'
@@ -211,6 +212,8 @@ export const api = {
   setTraining: (plan: TrainingPlan) => call<TrainingView>('set_training', { plan }),
   trainingStrength: (coaches: CoachAreas[]) => call<AreaStrength[]>('training_strength', { coaches }),
   competitionAwards: (id: number) => call<AwardLine[]>('competition_awards', { id }),
+  /** Os recordes da competição (aba Histórico): os de sempre, os da temporada e os de cada temporada. */
+  competitionRecords: (id: number) => call<RecordCategory[]>('competition_records', { id }),
   /** A direção do clube do treinador: expectativa, confiança e orçamentos. */
   boardView: () => call<BoardView>('board_view'),
   /** Equilibrar orçamentos: quanto da folha semanal vem dos fundos de transferências (negativo: ao contrário). */

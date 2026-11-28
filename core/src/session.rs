@@ -631,6 +631,13 @@ impl Session {
         }
     }
 
+    pub fn competition_records(&self, id: i32) -> Result<Vec<crate::game::RecordCategory>> {
+        match &self.game {
+            Some(g) => g.competition_records(id),
+            None => Ok(Vec::new()),
+        }
+    }
+
     pub fn training_strength(&self, coaches: Vec<CoachAreas>) -> Result<Vec<AreaStrength>> {
         self.game()?.training_strength(&coaches)
     }
