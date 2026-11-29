@@ -44,6 +44,9 @@ pub(super) struct Answer {
     /// Provoca o adversário: ele vem mais motivado para o jogo.
     #[serde(default)]
     pub(super) provoke: bool,
+    /// "X não está à venda": a palavra dada (`press_moods`).
+    #[serde(default)]
+    pub(super) not_for_sale: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -534,7 +537,7 @@ impl Game {
                 text: format!("Dizem que o {buyer} quer {name}. Você vai vender?"),
                 person: Some(person),
                 answers: vec![
-                    Answer { player: 1, fans: 1, ..answer(&format!("{name} não está à venda.")) },
+                    Answer { player: 1, fans: 1, not_for_sale: true, ..answer(&format!("{name} não está à venda.")) },
                     Answer { player: -1, fans: -1, ..answer("No futebol tudo tem um preço.") },
                     answer("Não comento rumores."),
                 ],
@@ -552,7 +555,20 @@ impl Game {
                 ],
             }));
         }
-        // Senão, um jogador com más exibições no último mês
+        // Senão, um jogador atacado pela imprensa (`rumours`) ou com más exibições no último mês
+        let attacked: Option<i32> = self
+            .world
+            .conn
+            .query_row(
+                "SELECT l.person_id FROM player_log l JOIN people p ON p.id = l.person_id
+                 WHERE l.kind = 'attacked' AND p.club_id = ? ORDER BY l.date DESC, l.person_id LIMIT 1",
+                [self.club_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(p) = attacked {
+            return self.player_question(p, 5.0);
+        }
         let poor: Option<i32> = self
             .world
             .conn
@@ -630,6 +646,14 @@ impl Game {
                 if let Some(praise) = a.praise {
                     let (_, reaction) = self.press_reaction(p, praise)?;
                     reactions.push(reaction);
+                    if praise {
+                        self.world
+                            .conn
+                            .execute("INSERT INTO player_log (person_id, kind, date) VALUES (?, 'defended', ?)", params![p, self.date])?;
+                    }
+                }
+                if a.not_for_sale {
+                    self.said_not_for_sale(p)?;
                 }
                 if a.player != 0 {
                     self.change_morale(p, a.player);

@@ -439,7 +439,7 @@ pub(super) fn round_wage(v: f64) -> i64 {
     ((v / step).round() * step) as i64
 }
 
-fn action(key: &str, label: &str) -> OfferAction {
+pub(super) fn action(key: &str, label: &str) -> OfferAction {
     OfferAction { key: key.into(), label: label.into() }
 }
 
@@ -1352,6 +1352,7 @@ impl Game {
                 "done" => (format!("É o treinador do {}.", buyer.name), Vec::new()),
                 _ => ("Proposta encerrada.".into(), Vec::new()),
             },
+            _ if o.kind == "worry" => self.worry_view(&o, &name, &until)?,
             _ if o.kind == "request" => match o.status.as_str() {
                 "pending" => (
                     format!("{name} pede para ser colocado na lista de transferências. Responda até {until}."),
@@ -1660,6 +1661,9 @@ impl Game {
         let o = self.offer(id)?;
         if o.kind == "request" {
             return self.answer_request(&o, key);
+        }
+        if o.kind == "worry" {
+            return self.answer_worry(&o, key);
         }
         if o.kind == "contract" {
             self.answer_contract(&o, key)?;
@@ -2299,6 +2303,7 @@ Confirme até {}.",
             let body = format!("O pedido de {name} para sair ficou sem resposta: ele sente que está sendo impedido de sair.");
             self.offer_news(fresh, next_id, format!("{name} frustrado"), body, o.id);
         }
+        self.worries_lapse()?;
         self.release_clause_offers(fresh, next_id)?;
         self.sale_talks_day(fresh, next_id)?;
         self.contract_replies(fresh, next_id)?;

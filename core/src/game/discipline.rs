@@ -212,7 +212,12 @@ impl Game {
             self.add_unhappy(person, "manager")?;
             (-4, format!("{name} criticado"), format!("{name} não gostou das críticas públicas do treinador e perdeu a confiança nele."))
         } else {
-            (-2, format!("{name} criticado"), format!("{name} ficou abalado com as críticas do treinador."))
+            self.add_unhappy(person, "support")?;
+            (
+                -2,
+                format!("{name} criticado"),
+                format!("{name} ficou abalado com as críticas do treinador e sente que não tem o apoio dele."),
+            )
         };
         self.change_morale(person, delta);
         Ok((title, reaction))

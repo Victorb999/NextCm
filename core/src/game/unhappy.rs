@@ -21,7 +21,7 @@ pub(super) const ABSENCES_SCHEMA: &str =
     "CREATE TABLE absences (person_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, since TEXT NOT NULL, until TEXT NOT NULL);";
 
 /// Motivos de insatisfação: chave gravada em `unhappy.reason` e o texto do CM.
-pub const REASONS: [(&str, &str); 14] = [
+pub const REASONS: [(&str, &str); 22] = [
     ("starter", "Sente que deve ser titular"),
     ("contract", "Quer negociar um novo contrato"),
     ("bigger", "Quer mudar para um clube maior"),
@@ -36,6 +36,15 @@ pub const REASONS: [(&str, &str); 14] = [
     ("position", "Quer jogar numa posição diferente"),
     ("teammate", "Não se dá com um colega de time"),
     ("challenge", "Quer um novo desafio"),
+    // Os ligados à imprensa e aos rumores (marco 4.9, `press_moods.rs`)
+    ("replacement", "Preocupado com rumores de que o clube vai contratar um substituto"),
+    ("signed", "Infeliz porque o clube contratou outro para a posição dele"),
+    ("trust", "Já não confia no treinador"),
+    ("support", "Sente que não tem o apoio do treinador"),
+    ("remarks", "Chateado com o que um colega disse"),
+    ("obstruct", "Acha que o treinador impede a saída dele"),
+    ("teammate_sold", "Chateado com a venda de um colega"),
+    ("youngster_sold", "Desiludido por o clube vender um dos jovens mais promissores"),
 ];
 
 /// Queixas sobre o clube (o grupo "Club Unhappiness" do CM): chave com o prefixo `club_`.
@@ -100,7 +109,10 @@ const NEW_MANAGER_GRACE: i32 = 60;
 fn grudge_days(reason: &str) -> Option<i32> {
     Some(match reason {
         "subbed" => 10,
-        "position" | "unfair" => 60,
+        "replacement" => 15,
+        "support" | "remarks" | "teammate_sold" => 30,
+        "signed" | "youngster_sold" => 45,
+        "position" | "unfair" | "trust" => 60,
         "bigger" | "teammate" => 90,
         "manager" | "blocked" | "challenge" => 120,
         _ => return None,
@@ -223,6 +235,11 @@ impl Game {
                 r.map(|(k, detail)| match (k.as_str(), detail) {
                     ("teammate", Some(d)) => format!("Não se dá com {d}"),
                     ("subbed", Some(d)) => format!("Descontente por ter sido substituído {d}"),
+                    ("replacement", Some(d)) => format!("Preocupado com os rumores de que o clube vai contratar {d}"),
+                    ("signed", Some(d)) => format!("Infeliz porque o clube contratou {d} para a posição dele"),
+                    ("remarks", Some(d)) => format!("Chateado com o que {d} disse"),
+                    ("teammate_sold", Some(d)) => format!("Chateado com a venda de {d}"),
+                    ("youngster_sold", Some(d)) => format!("Desiludido com a venda de {d}, um dos jovens mais promissores"),
                     _ => reason_text(&k).to_string(),
                 })
             })
@@ -293,7 +310,11 @@ impl Game {
             .world
             .conn
             .query_row(
-                &format!("SELECT 1 FROM unhappy WHERE person_id = ? AND reason IN ({GRIEVANCES}) AND since <= ?"),
+                // Depois de dizer que a imprensa interpretou mal, não volta a desabafar pela mesma queixa
+                &format!(
+                    "SELECT 1 FROM unhappy u WHERE u.person_id = ?1 AND u.reason IN ({GRIEVANCES}) AND u.since <= ?2
+                     AND NOT EXISTS (SELECT 1 FROM player_log l WHERE l.person_id = ?1 AND l.kind = 'misread' AND l.date >= u.since)"
+                ),
                 params![p.id, old],
                 |_| Ok(()),
             )
@@ -309,6 +330,7 @@ impl Game {
             ));
             *next_id += 1;
             self.change_fans(-1)?;
+            self.vent_remarks(p.id, &name)?;
         }
         // Um colega que ele detesta (as Preferências do CM) no plantel
         let enemy: Option<String> = self
@@ -515,6 +537,7 @@ impl Game {
         self.world.conn.execute("DELETE FROM unhappy WHERE person_id IN (SELECT person_id FROM ghosts)", [])?;
         let today = date::parse(&self.date).unwrap_or(0);
         self.forget_grudges(today)?;
+        self.press_moods_day(fresh, next_id)?;
         let squad = self.squad_unhappy()?;
         // Há quanto tempo o treinador está no clube
         let manager_days: i32 = self

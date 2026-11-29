@@ -84,7 +84,24 @@ impl Game {
         }
         for (s, quiet) in out {
             let mut n = self.news_item(*next_id, RUMOUR, s.title, s.body);
-            n.link = s.link;
+            // As marcas para os motivos de insatisfação (`press_moods`) não ficam na notícia
+            let mut link = s.link;
+            if let Some(ids) = link.as_deref().and_then(|l| l.strip_prefix("signing:")) {
+                let ids: Vec<i32> = ids.split(':').filter_map(|x| x.parse().ok()).collect();
+                if let [target, starter] = ids[..] {
+                    fresh.push(n);
+                    *next_id += 1;
+                    self.replacement_worry(target, starter, fresh, next_id)?;
+                    continue;
+                }
+            }
+            if let Some(p) = link.as_deref().and_then(|l| l.strip_prefix("attacked:")).and_then(|x| x.parse::<i32>().ok()) {
+                self.world
+                    .conn
+                    .execute("INSERT INTO player_log (person_id, kind, date) VALUES (?, 'attacked', ?)", params![p, self.date])?;
+                link = None;
+            }
+            n.link = link;
             n.quiet = quiet;
             fresh.push(n);
             *next_id += 1;
@@ -213,7 +230,12 @@ impl Game {
                 } else {
                     format!("Um colunista de um jornal esportivo escreveu que {name} não tem nível para jogar no {team}.")
                 };
-                out.push(story("ruthless", format!("Imprensa impiedosa com {name}"), body));
+                let mut s = story("ruthless", format!("Imprensa impiedosa com {name}"), body);
+                // Só no clube do treinador: espera que ele o defenda na coletiva
+                if club == self.club_id {
+                    s.link = Some(format!("attacked:{id}"));
+                }
+                out.push(s);
             }
         }
         Ok(())
@@ -248,6 +270,48 @@ impl Game {
             let fee = self.world.market_value_of(person, &self.date)?.unwrap_or(0).max(100_000);
             let mut s = self.transfer_rumour(person, club, buyer, fee, rng)?;
             s.link = Some(format!("rumour:{person}:{buyer}"));
+            out.push(s);
+        }
+        // O clube de olho num jogador: as propostas do treinador e, sem fundamento, um de um
+        // pouco mais de reputação do que um titular; o titular da posição fica preocupado
+        let bids: Vec<(i32, Option<i32>, i64)> = self
+            .world
+            .conn
+            .prepare_cached(
+                "SELECT person_id, seller, fee FROM offers WHERE buyer = ? AND kind IN ('transfer', 'loan')
+                 AND status IN ('pending', 'countered', 'agreed') ORDER BY fee DESC, id LIMIT 3",
+            )?
+            .query_map([club], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut targets: Vec<(i32, i32, i64, i32)> = Vec::new();
+        for (target, seller, fee) in bids {
+            if let (Some(seller), Some(starter)) = (seller, self.threatened_starter(target)?) {
+                targets.push((target, seller, fee, starter));
+            }
+        }
+        let starters = self.starters()?;
+        if !starters.is_empty() {
+            let s = starters[rng.next_u32() as usize % starters.len()];
+            if let Some(target) = self.rumoured_replacement(&s, rng.next_u32())?
+                && let Some(seller) = self.rumour_club(target)?
+            {
+                let fee = self.world.market_value_of(target, &self.date)?.unwrap_or(0).max(100_000);
+                targets.push((target, seller, fee, s.id));
+            }
+        }
+        for (target, seller, fee, starter) in targets {
+            let name = self.person_name(target)?;
+            let source = pick(rng, &["A imprensa", "Um jornal esportivo", "Uma rádio local", "Um site de notícias"]);
+            let mut s = story(
+                "signing",
+                format!("{team} de olho em {name}"),
+                format!(
+                    "{source} diz que o {team} quer contratar {name}, do {}, avaliado em {}.",
+                    self.club(seller).short_name,
+                    money_text(fee)
+                ),
+            );
+            s.link = Some(format!("signing:{target}:{starter}"));
             out.push(s);
         }
         // O técnico: conotado com um lugar vago maior, ou à beira do despedimento

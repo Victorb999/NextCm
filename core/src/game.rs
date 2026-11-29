@@ -67,6 +67,7 @@ mod personal_info;
 mod player_record;
 mod player_setup;
 mod press;
+mod press_moods;
 mod press_topics;
 mod regen;
 mod reserve_matches;
