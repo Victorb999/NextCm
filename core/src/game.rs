@@ -79,6 +79,7 @@ mod scout_reports;
 mod scout_tasks;
 mod scouting;
 mod season;
+mod season_reputation;
 mod season_review;
 mod shortlist;
 mod squad_view;
@@ -2491,7 +2492,9 @@ impl Game {
             } else {
                 self.prizes(comp, self.current_season(comp))?;
                 self.record_honours(comp)?;
+                self.title_reputation(comp)?;
                 self.season_awards(comp, &mut fresh, &mut next_id)?;
+                self.form_reputation(comp)?;
             }
             if let Some(n) = self.champion_news(next_id, comp)? {
                 fresh.push(n);

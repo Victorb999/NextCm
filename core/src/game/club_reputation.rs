@@ -177,7 +177,14 @@ impl Game {
         let mut top = rows.clone();
         top.sort_by_key(|r| std::cmp::Reverse(r.1));
         let top: Vec<_> = top.into_iter().take(8).collect();
+        // Os jogadores (marco 4.9): a média dos 500 de mais reputação atual e quantos estão no teto
+        let (players, capped): (f64, i64) = self.world.conn.query_row(
+            "SELECT AVG(r), SUM(r >= 200) FROM (SELECT COALESCE(current_reputation, 0) r FROM players ORDER BY r DESC LIMIT 500)",
+            [],
+            |r| Ok((r.get::<_, Option<f64>>(0)?.unwrap_or(0.0), r.get::<_, Option<i64>>(1)?.unwrap_or(0))),
+        )?;
         Ok(vec![
+            format!("reputação dos jogadores: média dos 500 maiores {players:.1}, {capped} no teto de 200"),
             format!("reputação dos clubes: média {now:.0} (partida {base:.0}), {moved} mudaram 500+"),
             format!("  mais subiram: {}", show(&rises)),
             format!("  mais caíram: {}", show(&falls)),

@@ -184,6 +184,7 @@ Dividida em marcos pequenos. Cada marco termina com algo jogável e testável, e
 | **4.2** Treinar uma selecção | Acumular uma selecção com o clube: convite pela reputação, candidatura ou Novo Jogo; convocatória, Tácticas e jogos ao vivo; a federação avalia; anfitriões em casa | O treinador aceita uma selecção sem largar o clube, convoca e joga uma janela FIFA, e as médias continuam na CLI |
 | **4.7** Vários treinadores | Vários treinadores humanos no mesmo save, cada um com o seu clube, no mesmo computador (hotseat): Novo Jogo com Adicionar Treinador, password opcional, a vez de cada um antes de o dia avançar, as partidas de cada um ao vivo, propostas entre treinadores e notícias por treinador | Dois treinadores jogam uma temporada no mesmo save, negociam um jogador entre eles e o save grava e carrega os dois |
 | **4.8** Desempenho e saves | Os dias mais rápidos (mercado da IA, fim dos jogos, contratos, prémios) e os saves protegidos (journal órfão, erro a meio de um comando, fechar sem salvar) | Na CLI os 400 dias ficam bem abaixo dos 345 s de 24/11 e nenhum caminho conhecido estraga ou perde um save |
+| **4.9** Imprensa e reputação | A reputação dos jogadores pela temporada (títulos, continentais, nota), a receita do clube a crescer com a reputação dele e as especulações da imprensa do CM 01/02 (rumores de transferência e de emprego, elogios, críticas, jogadores desanimados) | Um campeão europeu sobe de reputação e de receita, os titulares dele valem mais, e as notícias trazem rumores que às vezes se confirmam |
 
 #### Detalhe de cada marco
 
@@ -234,6 +235,7 @@ O detalhe (regras, números, decisões e o que ficou feito) está em `docs/roadm
 - [Marco 4.6 — Copas nacionais](docs/roadmap/4.6-copas-nacionais.md)
 - [Marco 4.7 — Vários treinadores](docs/roadmap/4.7-varios-treinadores.md)
 - [Marco 4.8 — Desempenho e saves (auditoria de 24/11)](docs/roadmap/4.8-desempenho-e-saves.md)
+- [Marco 4.9 — Imprensa e reputação](docs/roadmap/4.9-imprensa-e-reputacao.md)
 
 ---
 

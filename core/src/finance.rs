@@ -168,6 +168,18 @@ pub fn club_revenue(club: i32, reputation: i32, division: Option<i32>) -> f64 {
     }
 }
 
+/// A receita real cresce (ou cai) com a reputação do clube desde o começo do jogo: × (hoje ÷
+/// partida)², entre `GROWTH_MIN` e `GROWTH_MAX` (marco 4.9). Quem segue a curva já anda com ela.
+const GROWTH_MIN: f64 = 0.6;
+const GROWTH_MAX: f64 = 1.6;
+
+pub fn revenue_growth(club: i32, reputation: i32, start: Option<i32>) -> f64 {
+    match start.filter(|&s| s > 0) {
+        Some(s) if economy().clubs.iter().any(|c| c.id == club) => (reputation as f64 / s as f64).powi(2).clamp(GROWTH_MIN, GROWTH_MAX),
+        _ => 1.0,
+    }
+}
+
 /// Arredonda como o CM mostra: €5K abaixo de 100 mil, €25K abaixo de 1 milhão, €50K abaixo
 /// de 10 milhões, €500K acima.
 pub fn round_money(v: f64) -> i64 {
@@ -349,6 +361,17 @@ impl crate::World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn real_revenue_grows_with_reputation() {
+        // A Roma (receita real) de 7500 para 8720: ×1,35; com teto e chão; sem receita real, nada
+        let roma = revenue_growth(8609, 8720, Some(7500));
+        assert!((roma - 1.352).abs() < 0.01, "{roma}");
+        assert_eq!(revenue_growth(8609, 10_000, Some(5000)), GROWTH_MAX);
+        assert_eq!(revenue_growth(8609, 2000, Some(7500)), GROWTH_MIN);
+        assert_eq!(revenue_growth(8609, 8720, None), 1.0);
+        assert_eq!(revenue_growth(-1, 8720, Some(7500)), 1.0);
+    }
 
     #[test]
     fn values_follow_ability_age_league_and_contract() {

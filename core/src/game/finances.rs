@@ -88,14 +88,14 @@ impl Game {
         {
             return Ok(base);
         }
-        let (rep, division): (i32, Option<i32>) = self
+        let (rep, division, start): (i32, Option<i32>, Option<i32>) = self
             .world
             .conn
-            .prepare_cached("SELECT COALESCE(reputation, 0), division_id FROM clubs WHERE id = ?")?
-            .query_row([club], |r| Ok((r.get(0)?, r.get(1)?)))
+            .prepare_cached("SELECT COALESCE(reputation, 0), division_id, base_reputation FROM clubs WHERE id = ?")?
+            .query_row([club], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?
-            .unwrap_or((0, None));
-        let base = finance::club_revenue(club, rep, division);
+            .unwrap_or((0, None, None));
+        let base = finance::club_revenue(club, rep, division) * finance::revenue_growth(club, rep, start);
         self.world.conn.prepare_cached("INSERT INTO club_economy (club_id, base) VALUES (?, ?)")?.execute(params![club, base])?;
         Ok(base)
     }

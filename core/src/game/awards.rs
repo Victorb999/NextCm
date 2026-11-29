@@ -126,7 +126,7 @@ fn best_by<T>(items: &[T], score: impl Fn(&T) -> f64, id: impl Fn(&T) -> i32) ->
 impl Game {
     /// As ligas com prémios: a primeira fase é a liga da própria divisão (sem os estaduais, as
     /// taças e as continentais), de uma nação que se joga ou de fundo.
-    fn award_leagues(&self) -> Vec<i32> {
+    pub(super) fn award_leagues(&self) -> Vec<i32> {
         regulation::all()
             .iter()
             .filter(|r| {
@@ -153,7 +153,7 @@ impl Game {
     }
 
     /// O peso da liga (reputação 1–20 da competição) nos prémios dela: 0,05 a 1.
-    fn league_weight(&self, comp: i32) -> f64 {
+    pub(super) fn league_weight(&self, comp: i32) -> f64 {
         let rep: i32 =
             self.world.conn.query_row("SELECT COALESCE(reputation, 10) FROM competitions WHERE id = ?", [comp], |r| r.get(0)).unwrap_or(10);
         (rep as f64 / 20.0).clamp(0.05, 1.0)
