@@ -26,11 +26,11 @@ const TABS = [
 
 // Os assuntos das abas de baixo (os "kind" das notícias no core)
 const TOPICS: Record<string, string[]> = {
-  press: ['contract', 'press'],
+  press: ['contract', 'press', 'rumour'],
   transfer: ['transfer', 'deal'],
   jobs: ['jobs'],
 }
-const NOT_MESSAGES = ['competition', 'injury', 'transfer']
+const NOT_MESSAGES = ['competition', 'injury', 'transfer', 'rumour']
 
 /** A notícia aparece na aba? */
 function inTab(n: NewsItem, tab: string) {
@@ -52,6 +52,7 @@ const KIND_LABEL: Record<string, Label> & { message: Label } = {
   deal: ['Negócio', 'bg-cm-orange/20 text-cm-orange', Handshake],
   contract: ['Contrato', 'bg-cm-orange/20 text-cm-orange', FileSignature],
   press: ['Imprensa', 'bg-cm-hover text-cm-muted', Newspaper],
+  rumour: ['Jornais', 'bg-cm-hover text-cm-muted', Newspaper],
   jobs: ['Empregos', 'bg-cm-dlgdeep text-cm-mint', Briefcase],
 }
 

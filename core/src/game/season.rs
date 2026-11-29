@@ -524,6 +524,7 @@ impl Game {
             .query_map([cutoff], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         let mut refused: Vec<(i32, i32, String, i32)> = Vec::new();
+        let mut stars_renewed: Vec<(i32, i32, String, i32, i32)> = Vec::new();
         let mut short = Vec::new();
         for (club, playable) in managed.into_iter().map(|c| (c, true)).chain(unmanaged.into_iter().map(|c| (c, false))) {
             let mut rows: Vec<ContractRow> = self
@@ -618,6 +619,9 @@ impl Game {
                     if age <= RAISE_UNTIL && playable {
                         self.renewal_raise(r.id, club)?;
                     }
+                    if club != self.club_id && r.rep >= super::rumours::STAR_REP {
+                        stars_renewed.push((r.rep, r.id, r.name.clone(), club, years));
+                    }
                     renewed.push(format!("{} (até {})", r.name, super::cm_date(&until)));
                 } else {
                     self.world
@@ -675,6 +679,17 @@ impl Game {
         if !names.is_empty() {
             let body = format!("Não quiseram renovar e estão livres para assinar com outro clube: {}.", join_names(&names));
             self.push_news(fresh, next_id, "contract", "Recusaram renovar".into(), body);
+        }
+        // As duas estrelas maiores que renovaram com um clube da IA, na imprensa
+        stars_renewed.sort_by_key(|r| (std::cmp::Reverse(r.0), r.1));
+        for (_, id, name, club, years) in stars_renewed.into_iter().take(2) {
+            let wage: i64 = self.world.conn.query_row("SELECT COALESCE(wage, 0) FROM people WHERE id = ?", [id], |r| r.get(0))?;
+            let team = self.club_short(club);
+            let body = format!(
+                "{name} assinou um novo contrato com o {team}: {years} temporadas, com um salário de {} por semana.",
+                super::market::money_text(wage)
+            );
+            self.push_news(fresh, next_id, super::rumours::RUMOUR, format!("{name} assina novo contrato com o {team}"), body);
         }
         Ok(())
     }

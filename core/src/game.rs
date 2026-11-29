@@ -74,6 +74,7 @@ mod reserve_report;
 mod reserves;
 mod result_press;
 mod retirement;
+mod rumours;
 mod scout_card;
 mod scout_reports;
 mod scout_tasks;
@@ -652,8 +653,8 @@ pub struct NewsItem {
     pub id: i32,
     pub date: String,
     /// "message" (mensagens), "competition", "injury", "transfer" (transferências do dia) e as
-    /// mensagens por assunto: "deal" (negócios), "contract" e "press" (Contratos e Imprensa),
-    /// "jobs" (Empregos).
+    /// mensagens por assunto: "deal" (negócios), "contract", "press" e "rumour" (especulações
+    /// dos jornais) em Contratos e Imprensa, "jobs" (Empregos).
     pub kind: String,
     pub title: String,
     pub body: String,
@@ -2180,7 +2181,8 @@ impl Game {
             self.unhappy_day(fresh, next_id)?;
             self.press_day(fresh, next_id)?;
         }
-        Ok(())
+        // As especulações dos jornais (também com o treinador sem clube: as do mundo)
+        self.rumours_day(unemployed, fresh, next_id)
     }
 
     /// Os jogos de hoje: decide os dos outros e prepara o do treinador (com `watch`, fica à
