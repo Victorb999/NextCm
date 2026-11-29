@@ -59,6 +59,7 @@ pub use game::{
 pub use game::{CareerClub, LastLineup, ManagerStats, SquadAttributes, SquadMore};
 pub use game::{ClubMoves, MoveRow};
 pub use game::{ClubPreview, club_preview};
+pub use game::{ClubRecords, RecordCategory, RecordEntry};
 pub use game::{CompetitionStats, PlayerStatRow, RecentXg, TeamStatRow};
 pub use game::{DealTerms, LoanTerms};
 pub use game::{FriendlyClub, FriendlyDay, FriendlyGame, FriendlyInvite, TourNation};
@@ -68,7 +69,6 @@ pub use game::{KeyMan, MatchAnalysis, MatchReview, Milestone};
 pub use game::{LeagueChoice, LeagueMode, LeagueNation, league_nations};
 pub use game::{NewsCard, NewsLink, NewsSubRow, NewsSubs};
 pub use game::{PressQuestion, PressView};
-pub use game::{RecordCategory, RecordEntry};
 pub use game::{ReserveLineup, ReserveSpot};
 pub use game::{StaffHireView, StaffJobOption};
 pub use game::{TalkLine, TalkOption, TalkReaction, TalkView};

@@ -44,17 +44,24 @@ pub struct RecordCategory {
 }
 
 /// Uma linha candidata: (valor para comparar, texto, clube, jogador).
-type Pick = (f64, String, Option<i32>, Option<i32>);
+pub(super) type Pick = (f64, String, Option<i32>, Option<i32>);
 
 /// O melhor da lista (no empate, o primeiro).
-fn top(items: impl IntoIterator<Item = Pick>) -> Option<Pick> {
+pub(super) fn top(items: impl IntoIterator<Item = Pick>) -> Option<Pick> {
     items.into_iter().fold(None, |best: Option<Pick>, p| if best.as_ref().is_none_or(|b| p.0 > b.0) { Some(p) } else { best })
 }
 
 /// "2026-09-26" → "26.9.26", como as datas dos recordes do CM.
-fn short(d: &str) -> String {
+pub(super) fn short(d: &str) -> String {
     let n = |r: std::ops::Range<usize>| d.get(r).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
     format!("{}.{}.{:02}", n(8..10), n(5..7), n(2..4))
+}
+
+/// O dia do nascimento, para desempatar os da mesma idade (sem ele, o meio do ano).
+pub(super) fn born_day(birth: Option<&str>, year: Option<i32>) -> f64 {
+    let b = birth.filter(|b| b.len() >= 10).map_or_else(|| format!("{}-07-01", year.unwrap_or(1990)), str::to_string);
+    let n = |r: std::ops::Range<usize>| b.get(r).and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
+    date::days_from_civil(n(0..4) as i32, n(5..7), n(8..10)) as f64
 }
 
 /// Os números de um jogador numa temporada.
@@ -321,12 +328,7 @@ impl Game {
                 (a.games * 2 >= most).then(|| (avg, format!("{avg:.2}").replace('.', ",")))
             }));
             let age = |a: &Agg| age_on(a.birth.as_deref(), a.birth_year, &a.first);
-            // O dia do nascimento decide entre os da mesma idade (sem ele, o meio do ano)
-            let born = |a: &Agg| {
-                let b = a.birth.clone().filter(|b| b.len() >= 10).unwrap_or_else(|| format!("{}-07-01", a.birth_year.unwrap_or(1990)));
-                let n = |r: std::ops::Range<usize>| b.get(r).and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
-                date::days_from_civil(n(0..4) as i32, n(5..7), n(8..10)) as f64
-            };
+            let born = |a: &Agg| born_day(a.birth.as_deref(), a.birth_year);
             youngest.extend(best(&|a| (a.birth.is_some() || a.birth_year.is_some()).then(|| (born(a), format!("{} anos", age(a))))));
             oldest.extend(best(&|a| (a.birth.is_some() || a.birth_year.is_some()).then(|| (-born(a), format!("{} anos", age(a))))));
         }

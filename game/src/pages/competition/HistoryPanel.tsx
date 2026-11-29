@@ -73,7 +73,7 @@ function Winners({ c }: { c: CompetitionProfile }) {
 }
 
 /** O texto de um recorde, que abre a ficha do jogador (ou do clube). */
-function RecordText({ r, season }: { r: RecordEntry; season?: boolean }) {
+export function RecordText({ r, season }: { r: RecordEntry; season?: boolean }) {
   const nav = useNav()
   const text = season && r.season ? `${r.text} ${r.season}` : r.text
   const open =

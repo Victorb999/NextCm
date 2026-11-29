@@ -78,7 +78,7 @@ impl Game {
     }
 
     /// A época de um clube em que cai um dia, e os dias em que começa e acaba.
-    fn move_season(kind: SeasonKind, day: &str) -> i32 {
+    pub(super) fn move_season(kind: SeasonKind, day: &str) -> i32 {
         let year: i32 = day[0..4].parse().unwrap_or(0);
         match kind {
             SeasonKind::Calendar => year,
@@ -87,7 +87,7 @@ impl Game {
         }
     }
 
-    fn move_season_range(kind: SeasonKind, season: i32) -> (String, String, String) {
+    pub(super) fn move_season_range(kind: SeasonKind, season: i32) -> (String, String, String) {
         match kind {
             SeasonKind::Calendar => (format!("{season}-01-01"), format!("{}-01-01", season + 1), season.to_string()),
             _ => (format!("{season}-07-01"), format!("{}-07-01", season + 1), format!("{season}/{:02}", (season + 1) % 100)),

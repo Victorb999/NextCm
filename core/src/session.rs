@@ -631,6 +631,10 @@ impl Session {
         }
     }
 
+    pub fn club_records(&self, id: i32) -> Result<Option<crate::game::ClubRecords>> {
+        self.game.as_ref().map(|g| g.club_records(id)).transpose()
+    }
+
     pub fn competition_records(&self, id: i32) -> Result<Vec<crate::game::RecordCategory>> {
         match &self.game {
             Some(g) => g.competition_records(id),
