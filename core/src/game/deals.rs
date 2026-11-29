@@ -2318,6 +2318,13 @@ Confirme até {}.",
                 o.id,
             );
         }
+        // A janela do comprador fechou: as propostas dele pelos do treinador (e as respostas do
+        // Oferecer a Clubes ainda a caminho) caem, em vez de ficarem com um Aceitar que falha
+        for o in self.offers_where("seller = ?1 AND kind IN ('transfer', 'loan') AND status IN ('pending', 'faxed')", [self.club_id])? {
+            if !self.window_open_for(o.buyer)? {
+                self.set_status(o.id, "collapsed", None)?;
+            }
+        }
         let any_window = [SeasonKind::European, SeasonKind::Calendar].iter().any(|&k| window_open(k, &today[5..]));
         if any_window && matches!(date::weekday(&today), Some(1 | 4)) {
             self.ai_bids(fresh, next_id)?;
@@ -3025,6 +3032,59 @@ mod tests {
         assert_eq!(g.facts(lent).unwrap().unwrap().club, Some(FLAMENGO));
         assert!(g.loan_of(lent).unwrap().is_none());
         assert!(g.send_back_loan(lent).is_err(), "já não está emprestado");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bids_fall_when_the_buyer_window_closes() {
+        let Some(path) = crate::World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = crate::TempDir::new(format!("nextcm-janela-comprador-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let new = crate::NewGame {
+            save_name: "Janela".into(),
+            first_name: "Victor".into(),
+            last_name: "Araujo".into(),
+            birth_date: None,
+            nation_id: None,
+            club_id: PALMEIRAS,
+            leagues: Vec::new(),
+            start: Default::default(),
+            license: 0,
+            real_players: true,
+            masking: true,
+            experience: 0,
+            favourite_club: None,
+        };
+        let mut g = Game::create(&path, &dir, &new, 3).unwrap();
+        // 20/8: a janela europeia ainda está aberta, a brasileira fechou a 15/8
+        g.date = format!("{}-08-20", &g.date[0..4]);
+        let players: Vec<i32> = g
+            .world
+            .conn
+            .prepare("SELECT id FROM people WHERE club_id = ? AND is_player = 1 ORDER BY id LIMIT 2")
+            .unwrap()
+            .query_map([PALMEIRAS], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        const ROMA: i32 = 8609;
+        let offer = |person: i32, buyer: i32, status: &str| -> i32 {
+            g.world
+                .conn
+                .execute(
+                    "INSERT INTO offers (kind, person_id, buyer, seller, fee, status, answer_on, created) VALUES ('loan', ?, ?, ?, 0, ?, ?, ?)",
+                    params![person, buyer, PALMEIRAS, status, "2099-01-01", g.date],
+                )
+                .unwrap();
+            g.world.conn.last_insert_rowid() as i32
+        };
+        let closed = offer(players[0], FLAMENGO, "pending");
+        let open = offer(players[1], ROMA, "faxed");
+        let (mut fresh, mut next_id) = (Vec::new(), 1);
+        g.offers_day(&mut fresh, &mut next_id).unwrap();
+        let status = |id: i32| -> String { g.world.conn.query_row("SELECT status FROM offers WHERE id = ?", [id], |r| r.get(0)).unwrap() };
+        assert_eq!(status(closed), "collapsed", "a janela do Flamengo fechou");
+        assert_eq!(status(open), "faxed", "a da Roma continua aberta");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
