@@ -2211,6 +2211,10 @@ Confirme até {}.",
         let before = self.stored_role(person)?;
         let (old, new) = (self.role_step(person, &f, before.as_deref())?, self.role_step(person, &f, Some(role))?);
         self.world.conn.execute("INSERT OR REPLACE INTO squad_roles (person_id, role) VALUES (?, ?)", params![person, role])?;
+        // Com função de titular, a queixa do papel acaba já
+        if !super::squad_moods::lesser_role(role) {
+            self.remove_unhappy(person, "role")?;
+        }
         let name = self.person_name(person)?;
         let mood = match new.cmp(&old) {
             std::cmp::Ordering::Less => {
