@@ -534,6 +534,10 @@ impl Game {
                 self.world
                     .conn
                     .execute("UPDATE people SET contract_expires = ?, wage = ? WHERE id = ?", params![until, t.wage, o.person])?;
+                // A data da renovação (o salário acabado de acertar não é motivo de queixa)
+                self.world
+                    .conn
+                    .execute("INSERT INTO player_log (person_id, kind, date) VALUES (?, 'renewed', ?)", params![o.person, self.date])?;
                 let postponed = self.retiring(o.person)?.is_some();
                 self.cancel_retirement(o.person)?;
                 self.post_news(

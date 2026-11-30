@@ -73,7 +73,8 @@ impl Game {
             .world
             .conn
             .prepare_cached(
-                "SELECT b.person_id FROM blocked_moves b JOIN people p ON p.id = b.person_id AND p.club_id = b.club_id
+                // CROSS JOIN: dos bloqueados (poucos) para as pessoas; ao contrário o SQLite varria as pessoas todas
+                "SELECT b.person_id FROM blocked_moves b CROSS JOIN people p ON p.id = b.person_id AND p.club_id = b.club_id
                  WHERE b.until >= ?1 AND (?2 = 0 OR b.club_id = ?2)",
             )?
             .query_map(params![self.date, club], |r| r.get(0))?

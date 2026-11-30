@@ -669,7 +669,8 @@ impl Game {
             let mut new = Vec::new();
             // Titular sem jogar (os jovens com valor aceitam as reservas)
             let young_reserve = self.content_in_reserves(p.id, p.age)?;
-            if p.rank < 11 && p.age >= 20 && missed >= STARTER_MISSED && !young_reserve {
+            // Titular: do onze por posição (o goleiro reserva com bom CA não conta)
+            if ctx.starters.contains(&p.id) && p.age >= 20 && missed >= STARTER_MISSED && !young_reserve {
                 if self.add_unhappy(p.id, "starter")? {
                     new.push("starter");
                 }

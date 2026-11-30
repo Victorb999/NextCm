@@ -660,8 +660,8 @@ impl Game {
         // Fica quem o clube pôs na lista a pedido e ainda quer sair (`unhappy::unhappy_club`)
         self.world.conn.execute(
             "DELETE FROM transfer_list WHERE person_id IN (SELECT id FROM people WHERE club_id = ?)
-               AND NOT (requested = 1 AND transfer = 1 AND person_id IN
-                 (SELECT person_id FROM unhappy WHERE reason IN ('starter', 'bigger', 'challenge', 'future', 'club_ambition')))",
+               AND NOT (requested = 1 AND transfer = 1 AND EXISTS (SELECT 1 FROM unhappy u WHERE u.person_id = transfer_list.person_id
+                 AND u.reason IN ('starter', 'bigger', 'challenge', 'future', 'club_ambition')))",
             [club],
         )?;
         // Os planos contam com todos (os emprestados ao clube também ocupam um lugar); as listas não
@@ -752,7 +752,8 @@ impl Game {
         let mut frustrated = self.frustrated_ids(club)?;
         frustrated.extend(
             conn.prepare_cached(
-                "SELECT u.person_id FROM unhappy u JOIN people p ON p.id = u.person_id
+                // CROSS JOIN: do elenco para os motivos (pela chave), sem varrer a tabela toda
+                "SELECT u.person_id FROM people p CROSS JOIN unhappy u ON u.person_id = p.id
                  WHERE p.club_id = ? AND u.reason IN ('bigger', 'challenge', 'blocked')",
             )?
             .query_map([club], |r| r.get::<_, i32>(0))?

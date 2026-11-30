@@ -42,6 +42,8 @@ const ROLE_RATING: f64 = 7.4;
 /// CA mais parecido (até 10 pontos).
 const PAID_SHARE: f64 = 0.5;
 const PAID_CA_GAP: i32 = 10;
+/// Dias depois de assinar (chegada ou renovação) antes de achar que merece ganhar mais.
+const PAID_AFTER_SIGNING: i32 = 180;
 /// Dias em que uma multa ou uma crítica a um amigo magoa; idade a partir da qual mandar o
 /// amigo para as reservas também.
 const TREATED_DAYS: i32 = 30;
@@ -85,7 +87,7 @@ pub(super) struct MoodContext {
     assistants: Vec<i32>,
     attraction: i32,
     banned: bool,
-    starters: HashSet<i32>,
+    pub(super) starters: HashSet<i32>,
     /// id, linha, CA, salário e idade de cada um do elenco.
     squad: Vec<(i32, i32, i32, i64, i32)>,
     /// Do elenco com motivos pessoais (da semana passada).
@@ -172,7 +174,8 @@ impl Game {
         // O papel: joga como titular e bem, mas a função (ou o lugar no elenco) é de reserva
         let lesser = match p.role.as_deref() {
             Some(r) => matches!(r, "rotation" | "backup" | "prospect" | "youngster" | "notneeded"),
-            None => p.rank >= 11,
+            // Sem função: fora do onze por posição (o melhor goleiro e os 10 melhores da linha)
+            None => !ctx.starters.contains(&p.id),
         };
         let mut role = false;
         if lesser && !p.loaned_in {
@@ -187,7 +190,17 @@ impl Game {
         on.push(("role", role));
         // O salário: bem abaixo dos colegas de CA parecido
         let mut paid = false;
-        if p.rank < 11 && p.age >= 21 && !p.loaned_in && p.wage > 0 {
+        // Com o contrato assinado há menos de 6 meses (na chegada ou na renovação), ainda não
+        let signed = date::add_days(&self.date, -PAID_AFTER_SIGNING).unwrap_or_default();
+        if p.rank < 11
+            && p.age >= 21
+            && !p.loaned_in
+            && p.wage > 0
+            && days >= PAID_AFTER_SIGNING
+            && !conn
+                .prepare_cached("SELECT COUNT(*) > 0 FROM player_log WHERE person_id = ? AND kind = 'renewed' AND date >= ?")?
+                .query_row(params![p.id, signed], |r| r.get::<_, bool>(0))?
+        {
             let mut peers: Vec<(i32, i64)> = ctx
                 .squad
                 .iter()
@@ -326,7 +339,12 @@ mod tests {
             .conn
             .execute("INSERT INTO preferences (person_id, kind, target_id, liked) VALUES (?, 'person', ?, 0)", [star, coach])
             .unwrap();
-        g.world.conn.execute("UPDATE people SET wage = 1 WHERE id = ?", [cheap]).unwrap();
+        g.world.conn.execute("UPDATE people SET wage = 1, club_joined = '2024-01-01' WHERE id = ?", [cheap]).unwrap();
+        // Renovou há pouco: ainda não se queixa do salário
+        g.world.conn.execute("INSERT INTO player_log (person_id, kind, date) VALUES (?, 'renewed', '2025-06-01')", [cheap]).unwrap();
+        monday(&mut g, "2025-06-30");
+        assert!(!has(&g, cheap, "paid"), "renovou há menos de 6 meses");
+        g.world.conn.execute("DELETE FROM player_log WHERE person_id = ?", [cheap]).unwrap();
         let news = monday(&mut g, "2025-07-07");
         assert!(has(&g, star, "dislikes_manager"));
         assert!(has(&g, cheap, "paid"));
