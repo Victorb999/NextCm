@@ -1103,7 +1103,8 @@ impl Game {
             [person],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        let outside = rank >= 11;
+        // Fora dos 11 melhores e sem entrar em campo há jogos seguidos (lesão e castigo não contam)
+        let outside = rank >= 11 && self.squads.state(person).missed >= super::unhappy::STARTER_MISSED;
         // Nas reservas do treinador: os jovens estão contentes; aos 24, querem saber o futuro
         let reserve = mine && self.squads.state(person).reserve;
         let young_reserve = mine && self.content_in_reserves(person, f.age)?;

@@ -105,7 +105,7 @@ const REPUTATION_GAP: i32 = 1500;
 const BEHIND_TARGET: i32 = 4;
 
 /// Jogos seguidos sem jogar (podendo) para um dos 11 melhores se sentir titular a mais.
-const STARTER_MISSED: i32 = 4;
+pub(super) const STARTER_MISSED: i32 = 4;
 /// Dias de contrato que faltam para um dos 15 melhores querer renovar.
 const CONTRACT_DAYS: i32 = 365;
 /// Os dias de contrato a partir dos quais quer renovar, pelo lugar no plantel: os 5 melhores
