@@ -107,14 +107,7 @@ export default function Shell() {
               onClose={() => setFinding(false)}
             />
           )}
-          {processing && (
-            <Loading
-              title="Continuar Jogo"
-              detail="Processando, Por Favor Espere…"
-              delay={250}
-              footer={ticker.length > 0 && ticker.join('     ·     ')}
-            />
-          )}
+          {processing && <Loading title="Continuar Jogo" detail="Processando, Por Favor Espere…" delay={250} lines={ticker} />}
           {/* Escondido fica montado: ao voltar continua na mesma fase (o jogo pode já ter acabado no core) */}
           {matchDay.match && game.info && (
             <div className={matchDay.hidden ? 'hidden' : 'contents'}>

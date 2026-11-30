@@ -9,14 +9,14 @@ export default function Loading({
   title,
   detail,
   delay = 0,
-  footer,
+  lines,
   progress,
 }: {
   title: ReactNode
   detail?: ReactNode
   delay?: number
-  /** A barra de baixo (os resultados do dia no "Processando", como no CM). */
-  footer?: ReactNode
+  /** Os resultados do dia no "Processando" (mostra os últimos 8). */
+  lines?: string[]
   /** Quanto já fez (0 a 1): a barra enche até aí; sem isto, a barra listrada de sempre. */
   progress?: number
 }) {
@@ -42,13 +42,18 @@ export default function Loading({
               style={{ width: progress === undefined ? '100%' : `${Math.max(3, progress * 100)}%` }}
             />
           </div>
+          {/* Os últimos resultados, um por linha, logo abaixo da barra */}
+          {lines && lines.length > 0 && (
+            <div className="mt-2.5 rounded border border-cm-dlgline bg-black px-2 py-1 text-[13px] font-semibold text-cm-yellow">
+              {lines.slice(-8).map((l, i) => (
+                <div key={i} className="truncate leading-[20px]">
+                  {l}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
-      {footer && (
-        <div className="absolute inset-x-0 bottom-0 flex h-8 items-center overflow-hidden whitespace-nowrap border-t border-cm-line bg-black/90 px-3 text-[13px] font-semibold text-cm-yellow">
-          {footer}
-        </div>
-      )}
     </div>
   )
 }

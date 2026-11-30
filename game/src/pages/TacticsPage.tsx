@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronDown, History, Pencil } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, Eraser, History, Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { ClubProfile } from '../bindings/ClubProfile'
@@ -218,6 +218,18 @@ export default function TacticsPage({ id }: { id: number }) {
         />
         <button className={headButton} disabled={game.mode !== 'game'} onClick={() => void openLast()}>
           <History size={14} /> Último Jogo
+        </button>
+        {/* Limpar Time, como no Elenco: tira todos (antes do jogo o auxiliar preenche o que ficar vazio) */}
+        <button
+          className={headButton}
+          disabled={!editable}
+          onClick={() => {
+            if (!t) return
+            const sel = selectionOf(t)
+            void apply({ ...sel, auto: false, starters: sel.starters.map(() => null), bench: [] })
+          }}
+        >
+          <Eraser size={14} /> Limpar Time
         </button>
         <PurpleMenu
           label="Editar"
