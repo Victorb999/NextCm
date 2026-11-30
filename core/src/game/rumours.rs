@@ -12,13 +12,15 @@ use rand_chacha::ChaCha8Rng;
 use rand_core::RngCore;
 use rusqlite::{OptionalExtension, params};
 
+use super::blocked_move::blocked_chance;
+use super::deals::{Offer, OfferAction, OfferView, action};
 use super::market::money_text;
 use super::news_subs::TRANSFERS;
 use super::press_topics::pick;
 use super::season::age_on;
 use super::{Game, NewsItem};
 use crate::engine::uniform;
-use crate::{Result, date};
+use crate::{Error, Result, date};
 
 /// O kind das notícias (aba Imprensa).
 pub(super) const RUMOUR: &str = "rumour";
@@ -40,6 +42,8 @@ const SHAKY: i32 = 25;
 /// As fases finais com a opinião de uma antiga estrela, e quantos dias antes do primeiro jogo.
 const FINALS: [i32; 3] = [crate::regulation::WORLD_CUP, 450, 451];
 const FINALS_AHEAD: i32 = 7;
+/// Dias para responder à imprensa sobre o rumor de venda de um jogador do treinador.
+const REPLY_DAYS: i32 = 7;
 /// Dias em que o mesmo título não se repete, e em que contam as notas dos jogos.
 const RECENT_DAYS: i32 = 30;
 
@@ -51,10 +55,12 @@ struct Story {
     body: String,
     /// "rumour:<jogador>:<comprador>" nos rumores sem fundamento (para o desmentido).
     link: Option<String>,
+    /// A venda de um jogador do treinador (jogador, comprador, valor): a notícia leva os botões.
+    sale: Option<(i32, i32, i64)>,
 }
 
 fn story(topic: &'static str, title: String, body: String) -> Story {
-    Story { topic, title, body, link: None }
+    Story { topic, title, body, link: None, sale: None }
 }
 
 /// "7,4", como nas notas.
@@ -103,6 +109,9 @@ impl Game {
             }
             n.link = link;
             n.quiet = quiet;
+            if let Some((person, buyer, fee)) = s.sale {
+                n.offer_id = Some(self.rumour_reply(person, buyer, fee)?);
+            }
             fresh.push(n);
             *next_id += 1;
         }
@@ -179,7 +188,7 @@ impl Game {
     fn transfer_rumour(&self, person: i32, seller: i32, buyer: i32, fee: i64, rng: &mut ChaCha8Rng) -> Result<Story> {
         let name = self.person_name(person)?;
         let source = pick(rng, &["A imprensa", "Um jornal esportivo", "Uma rádio local", "Um site de notícias"]);
-        Ok(story(
+        let mut s = story(
             "transfer",
             format!("Rumor sobre {name}"),
             format!(
@@ -188,7 +197,9 @@ impl Game {
                 self.club(seller).short_name,
                 money_text(fee)
             ),
-        ))
+        );
+        s.sale = (seller == self.club_id).then_some((person, buyer, fee));
+        Ok(s)
     }
 
     /// As notas dos últimos jogos: o jovem que promete, o elogio e a imprensa impiedosa.
@@ -582,6 +593,84 @@ impl Game {
     }
 }
 
+impl Game {
+    /// O rumor de venda de um jogador do treinador: a mensagem para responder (uma proposta
+    /// `kind = 'rumour'`, sem efeito no mercado).
+    fn rumour_reply(&self, person: i32, buyer: i32, fee: i64) -> Result<i32> {
+        let until = date::add_days(&self.date, REPLY_DAYS).unwrap_or_default();
+        self.world.conn.execute(
+            "INSERT INTO offers (kind, person_id, buyer, seller, fee, status, answer_on, created) VALUES ('rumour', ?, ?, ?, ?, 'asked', ?, ?)",
+            params![person, buyer, self.club_id, fee, until, self.date],
+        )?;
+        Ok(self.world.conn.last_insert_rowid() as i32)
+    }
+
+    /// O texto e os botões da resposta ao rumor.
+    pub(super) fn rumour_view(&self, o: &Offer, name: &str, until: &str) -> (String, Vec<OfferAction>) {
+        let buyer = self.club(o.buyer).short_name;
+        match o.status.as_str() {
+            "asked" => (
+                format!("Os jornais dizem que o {buyer} quer contratar {name}. Responda à imprensa até {until}."),
+                vec![action("nocomment", "Sem Comentários"), action("deny", "Negar"), action("confirm", "Confirmar")],
+            ),
+            "denied" => (format!("O clube negou a saída de {name} para o {buyer}."), Vec::new()),
+            "confirmed" => (format!("O clube confirmou o interesse do {buyer} em {name}."), Vec::new()),
+            _ => (format!("O clube não comentou os rumores sobre {name}."), Vec::new()),
+        }
+    }
+
+    /// Negar e Sem Comentários só dão notícia; confirmar com um comprador maior pode deixar o
+    /// jogador a querer ir (a chance do jogador impedido de sair, `blocked_chance`).
+    pub(super) fn answer_rumour(&mut self, o: &Offer, key: &str) -> Result<OfferView> {
+        if o.status != "asked" || !matches!(key, "nocomment" | "deny" | "confirm") {
+            return Err(Error::Invalid("Essa mensagem não aceita mais essa resposta.".into()));
+        }
+        let (club, ambition, loyalty): (Option<i32>, f64, f64) = self.world.conn.query_row(
+            "SELECT club_id, COALESCE(ambition, 10), COALESCE(loyalty, 10) FROM people WHERE id = ?",
+            [o.person],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        if club != Some(self.club_id) {
+            self.set_status(o.id, "lapsed", None)?;
+            return Err(Error::Invalid("O jogador já não está no clube.".into()));
+        }
+        let (name, team, buyer) = (self.person_name(o.person)?, self.club(self.club_id).short_name, self.club(o.buyer).short_name);
+        match key {
+            "deny" => {
+                self.set_status(o.id, "denied", None)?;
+                self.post_news_as(
+                    RUMOUR,
+                    format!("{team} nega saída de {name}"),
+                    format!("O {team} negou os rumores sobre {name}: \"Ele não está à venda, e o {buyer} não nos procurou.\""),
+                );
+            }
+            "confirm" => {
+                self.set_status(o.id, "confirmed", None)?;
+                self.post_news_as(
+                    RUMOUR,
+                    format!("{team} admite saída de {name}"),
+                    format!("O {team} confirmou o interesse do {buyer} em {name} e não fecha a porta a uma venda."),
+                );
+                let bigger = self.club_rep(o.buyer)? > self.club_rep(self.club_id)?;
+                if bigger
+                    && !self.wants_out(o.person)?
+                    && uniform(&mut self.deal_rng(o.person, 0x5255_4D52 ^ o.id as u64)) < blocked_chance(true, ambition, loyalty)
+                    && self.add_unhappy(o.person, "bigger")?
+                {
+                    self.post_news_as(
+                        "press",
+                        format!("{name} quer ir para o {buyer}"),
+                        format!("{name} gostou de saber do interesse do {buyer} e agora quer jogar num clube maior."),
+                    );
+                }
+            }
+            _ => self.set_status(o.id, "nocomment", None)?,
+        }
+        self.unsaved = true;
+        self.offer_view(o.id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -614,6 +703,18 @@ mod tests {
         // Um clube maior que o Palmeiras (os ingleses): há um rumor sem fundamento
         let club = g.club_stories(&mut rng).unwrap();
         let fake = club.iter().find(|s| s.link.is_some()).expect("rumor sem fundamento");
+        // A venda de um jogador do treinador leva os botões; negar e confirmar dão notícia
+        let (p, b, fee) = fake.sale.expect("venda de um jogador do treinador");
+        let id = g.rumour_reply(p, b, fee).unwrap();
+        let keys = |g: &Game, id| g.offer_view(id).unwrap().actions.iter().map(|a| a.key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&g, id), ["nocomment", "deny", "confirm"]);
+        g.answer_offer(id, "deny", None).unwrap();
+        assert!(g.news[0].title.contains("nega"), "{}", g.news[0].title);
+        assert!(keys(&g, id).is_empty());
+        assert!(g.answer_offer(id, "confirm", None).is_err(), "já respondeu");
+        let id = g.rumour_reply(p, b, fee).unwrap();
+        g.answer_offer(id, "confirm", None).unwrap();
+        assert!(g.news.iter().take(2).any(|n| n.title.contains("admite")));
         let world = g.world_stories(&mut rng).unwrap();
         assert!(world.iter().any(|s| s.link.is_some()), "as estrelas das ligas assinadas");
         // O desmentido: o jogador não saiu; se tivesse ido para o comprador, nada

@@ -1354,6 +1354,7 @@ impl Game {
                 _ => ("Proposta encerrada.".into(), Vec::new()),
             },
             _ if o.kind == "worry" => self.worry_view(&o, &name, &until)?,
+            _ if o.kind == "rumour" => self.rumour_view(&o, &name, &until),
             _ if o.kind == "request" => match o.status.as_str() {
                 "pending" => (
                     format!("{name} pede para ser colocado na lista de transferências. Responda até {until}."),
@@ -1665,6 +1666,9 @@ impl Game {
         }
         if o.kind == "worry" {
             return self.answer_worry(&o, key);
+        }
+        if o.kind == "rumour" {
+            return self.answer_rumour(&o, key);
         }
         if o.kind == "contract" {
             self.answer_contract(&o, key)?;
