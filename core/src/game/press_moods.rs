@@ -35,7 +35,7 @@ const MISREAD_CHANCE: f64 = 1.0 / 3.0;
 const MISREAD_AFTER: i32 = 7;
 
 /// A linha (0 goleiro, 1 defesa, 2 meio, 3 ataque), como `market::role_of`, sobre `players pl`.
-fn role_sql() -> String {
+pub(super) fn role_sql() -> String {
     let def = "MAX(COALESCE(pl.pos_sweeper, 1), COALESCE(pl.pos_defender, 1), COALESCE(pl.pos_wing_back, 1))";
     let mid = "MAX(COALESCE(pl.pos_defensive_midfielder, 1), COALESCE(pl.pos_midfielder, 1), COALESCE(pl.pos_attacking_midfielder, 1))";
     let att = "COALESCE(pl.pos_attacker, 1)";
@@ -80,8 +80,13 @@ impl Game {
             .optional()?)
     }
 
-    /// O onze do elenco: o melhor goleiro e os 10 melhores da linha, pelo CA.
+    /// O onze do elenco do treinador.
     pub(super) fn starters(&self) -> Result<Vec<Starter>> {
+        self.starters_of(self.club_id)
+    }
+
+    /// O onze de um clube: o melhor goleiro e os 10 melhores da linha, pelo CA.
+    pub(super) fn starters_of(&self, club: i32) -> Result<Vec<Starter>> {
         let all: Vec<Starter> = self
             .world
             .conn
@@ -92,7 +97,7 @@ impl Game {
                  ORDER BY pl.current_ability DESC, p.id",
                 role_sql()
             ))?
-            .query_map([self.club_id], |r| Ok(Starter { id: r.get(0)?, role: r.get(1)?, ca: r.get(2)?, rep: r.get(3)? }))?
+            .query_map([club], |r| Ok(Starter { id: r.get(0)?, role: r.get(1)?, ca: r.get(2)?, rep: r.get(3)? }))?
             .collect::<rusqlite::Result<_>>()?;
         let keeper = all.iter().find(|s| s.role == 0).copied();
         Ok(keeper.into_iter().chain(all.into_iter().filter(|s| s.role != 0).take(10)).collect())
@@ -233,14 +238,14 @@ impl Game {
     }
 
     /// Quem desabafa contra um colega com quem não se dá: o colega fica chateado.
-    pub(super) fn vent_remarks(&self, person: i32, name: &str) -> Result<()> {
+    pub(super) fn vent_remarks(&self, club: i32, person: i32, name: &str) -> Result<()> {
         let mate: Option<i32> = self
             .world
             .conn
             .query_row(
                 "SELECT q.id FROM unhappy u JOIN people q ON q.display_name = u.detail AND q.club_id = ?
                  WHERE u.person_id = ? AND u.reason = 'teammate' AND q.id <> u.person_id LIMIT 1",
-                params![self.club_id, person],
+                params![club, person],
                 |r| r.get(0),
             )
             .optional()?;
@@ -268,11 +273,12 @@ impl Game {
         Ok(())
     }
 
-    /// Às segundas (antes dos outros motivos): as chegadas e as vendas da semana, a palavra
-    /// do treinador, os ataques da imprensa e os desabafos mal interpretados.
-    pub(super) fn press_moods_day(&mut self, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
+    /// Às segundas (antes dos outros motivos), em cada clube onde corre a insatisfação: as
+    /// chegadas e as vendas da semana, a palavra do treinador, os ataques da imprensa e os
+    /// desabafos mal interpretados. As notícias só no clube do treinador (`mine`).
+    pub(super) fn press_moods_day(&mut self, club: i32, mine: bool, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
         let week = date::add_days(&self.date, -7).unwrap_or_default();
-        let starters = self.starters()?;
+        let starters = self.starters_of(club)?;
         let mut news: Vec<(String, String)> = Vec::new();
         // As chegadas: os titulares da linha que ficam atrás, e a palavra dada no desmentido
         let arrivals: Vec<(i32, String)> = self
@@ -282,7 +288,7 @@ impl Game {
                 "SELECT person_id, date FROM transfers WHERE to_club = ? AND kind IN ('transfer', 'free', 'loan') AND date >= ? AND date < ?
                  ORDER BY date, id",
             )?
-            .query_map(params![self.club_id, week, self.date], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map(params![club, week, self.date], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (a, day) in arrivals {
             let Some(t) = self.starter_of(a)? else { continue };
@@ -330,7 +336,7 @@ impl Game {
                  JOIN people p ON p.id = l.person_id
                  WHERE l.kind = 'not_for_sale' AND l.date >= ? AND t.transfer = 1 AND COALESCE(t.requested, 0) = 0 AND p.club_id = ?",
             )?
-            .query_map(params![date::add_days(&self.date, -NOT_FOR_SALE_DAYS).unwrap_or_default(), self.club_id], |r| r.get(0))?
+            .query_map(params![date::add_days(&self.date, -NOT_FOR_SALE_DAYS).unwrap_or_default(), club], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         for p in promised {
             self.drop_log(p, "not_for_sale")?;
@@ -353,7 +359,7 @@ impl Game {
             .world
             .conn
             .prepare_cached("SELECT person_id, date FROM transfers WHERE from_club = ? AND kind = 'transfer' AND date >= ? AND date < ? ORDER BY date, id")?
-            .query_map(params![self.club_id, week, self.date], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map(params![club, week, self.date], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         if !sales.is_empty() {
             type Mate = (i32, i32, i32, i32, Option<String>, Option<i32>, i32);
@@ -366,7 +372,7 @@ impl Game {
                      FROM people p JOIN players pl ON pl.person_id = p.id
                      WHERE p.club_id = ? AND p.is_player = 1 AND p.id NOT IN (SELECT person_id FROM ghosts) ORDER BY p.id",
                 )?
-                .query_map([self.club_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
+                .query_map([club], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
                 .collect::<rusqlite::Result<_>>()?;
             let mut reps: Vec<i32> = squad.iter().map(|m| m.1).collect();
             reps.sort_unstable_by(|a, b| b.cmp(a));
@@ -425,7 +431,7 @@ impl Game {
                 "SELECT l.person_id, MIN(l.date) FROM player_log l JOIN people p ON p.id = l.person_id
                  WHERE l.kind = 'attacked' AND p.club_id = ? GROUP BY l.person_id ORDER BY l.person_id",
             )?
-            .query_map([self.club_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([club], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (p, day) in attacked {
             let press: bool = self
@@ -459,7 +465,7 @@ impl Game {
                 "SELECT u.person_id, u.since FROM unhappy u JOIN people p ON p.id = u.person_id
                  WHERE u.reason = 'vented' AND u.since <= ? AND p.club_id = ? ORDER BY u.person_id",
             )?
-            .query_map(params![since, self.club_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map(params![since, club], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (p, day) in vented {
             // Decidido uma vez por desabafo (a mesma sorte todas as segundas)
@@ -475,7 +481,7 @@ impl Game {
                 format!("{who} garante que as palavras dele foram distorcidas pelos jornais: está tranquilo e concentrado no trabalho."),
             ));
         }
-        for (title, body) in news {
+        for (title, body) in news.into_iter().filter(|_| mine) {
             fresh.push(self.news_item(*next_id, "press", title, body));
             *next_id += 1;
         }
@@ -588,7 +594,7 @@ mod tests {
         }
 
         let (mut fresh, mut next_id) = (Vec::new(), 2000);
-        g.press_moods_day(&mut fresh, &mut next_id).unwrap();
+        g.press_moods_day(PALMEIRAS, true, &mut fresh, &mut next_id).unwrap();
         let titles: Vec<&str> = fresh.iter().map(|n| n.title.as_str()).collect();
         assert!(has(&g, s.id, "trust"), "{titles:?}");
         assert!(has(&g, loyal, "teammate_sold"), "{titles:?}");
@@ -599,7 +605,7 @@ mod tests {
         assert!(titles.iter().any(|t| t.contains("interpretou mal")));
         // Já não quer sair: deixa de se sentir impedido
         g.remove_unhappy(wants, "bigger").unwrap();
-        g.press_moods_day(&mut fresh, &mut next_id).unwrap();
+        g.press_moods_day(PALMEIRAS, true, &mut fresh, &mut next_id).unwrap();
         assert!(!has(&g, wants, "obstruct"));
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);

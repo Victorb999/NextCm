@@ -41,6 +41,8 @@ pub struct PlayerState {
     pub apps: i32,
     /// Jogos seguidos do clube em que, disponível, não jogou (insatisfação).
     pub missed: i32,
+    /// Jogos seguidos de titular numa função boa, mas abaixo da melhor dele (insatisfação).
+    pub offbest: i32,
     /// Na equipa de reservas (só no clube do treinador).
     pub reserve: bool,
 }
@@ -55,6 +57,7 @@ impl Default for PlayerState {
             injury_until: None,
             apps: 0,
             missed: 0,
+            offbest: 0,
             reserve: false,
         }
     }

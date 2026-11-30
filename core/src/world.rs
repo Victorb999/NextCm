@@ -48,6 +48,8 @@ impl World {
         let conn = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         // O banco inteiro (~70 MB) cabe na memória: buscas com filtro ficam ~10x mais rápidas.
         conn.execute_batch("PRAGMA cache_size = -131072; PRAGMA mmap_size = 268435456;")?;
+        // As segundas-feiras passam por dezenas de consultas por jogador: com as 16 do padrão, uma expulsa a outra
+        conn.set_prepared_statement_cache_capacity(128);
         let year_offset: i32 = conn
             .query_row("SELECT value FROM meta WHERE key = 'year_offset'", [], |r| r.get::<_, String>(0))
             .map(|v| v.parse().unwrap_or(0))?;

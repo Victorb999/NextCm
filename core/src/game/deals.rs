@@ -2081,7 +2081,8 @@ Confirme até {}.",
         Ok(self
             .world
             .conn
-            .query_row("SELECT 1 FROM transfer_list WHERE person_id = ? AND (transfer = 1 OR loan = 1)", [person], |_| Ok(()))
+            .prepare_cached("SELECT 1 FROM transfer_list WHERE person_id = ? AND (transfer = 1 OR loan = 1)")?
+            .query_row([person], |_| Ok(()))
             .optional()?
             .is_some())
     }

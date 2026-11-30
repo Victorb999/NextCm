@@ -269,7 +269,8 @@ impl Game {
         Ok(self
             .world
             .conn
-            .query_row("SELECT COALESCE(pos_goalkeeper, 0) >= 15 FROM players WHERE person_id = ?", [person], |r| r.get(0))
+            .prepare_cached("SELECT COALESCE(pos_goalkeeper, 0) >= 15 FROM players WHERE person_id = ?")?
+            .query_row([person], |r| r.get(0))
             .optional()?
             .unwrap_or(false))
     }

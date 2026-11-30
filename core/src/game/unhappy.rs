@@ -1,4 +1,5 @@
-//! Insatisfação dos jogadores do treinador e pedidos para sair (depois do 3.9). Às segundas os
+//! Insatisfação dos jogadores e pedidos para sair (depois do 3.9), no elenco do treinador e nos
+//! clubes da IA das ligas vivas (`unhappy_club`; os motivos novos em `squad_moods.rs`). Às segundas os
 //! motivos entram e saem pelo que aconteceu, pesam na moral e, com o tempo, o jogador pede para
 //! ser posto na lista de transferências (uma proposta `kind = 'request'`, com os botões na
 //! mensagem). Regras e números em docs/roadmap/3.09b-insatisfacao-e-pedidos-para-sair.md.
@@ -21,7 +22,7 @@ pub(super) const ABSENCES_SCHEMA: &str =
     "CREATE TABLE absences (person_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, since TEXT NOT NULL, until TEXT NOT NULL);";
 
 /// Motivos de insatisfação: chave gravada em `unhappy.reason` e o texto do CM.
-pub const REASONS: [(&str, &str); 22] = [
+pub const REASONS: [(&str, &str); 31] = [
     ("starter", "Sente que deve ser titular"),
     ("contract", "Quer negociar um novo contrato"),
     ("bigger", "Quer mudar para um clube maior"),
@@ -45,15 +46,32 @@ pub const REASONS: [(&str, &str); 22] = [
     ("obstruct", "Acha que o treinador impede a saída dele"),
     ("teammate_sold", "Chateado com a venda de um colega"),
     ("youngster_sold", "Desiludido por o clube vender um dos jovens mais promissores"),
+    // Os outros do CM (`squad_moods.rs`)
+    ("manager_unhappy", "Descontente com o treinador"),
+    ("dislikes_manager", "Não gosta do treinador do clube"),
+    ("dislikes_assistant", "Não gosta do auxiliar técnico"),
+    ("lifestyle", "Tem dificuldade de se adaptar ao estilo de vida"),
+    ("personal", "Tem problemas pessoais"),
+    ("role", "Acha que merece um papel mais importante no time"),
+    ("paid", "Acha que merece ganhar mais"),
+    ("mate_treated", "Infeliz com o tratamento dado a um colega"),
+    ("finances", "Abalado com a crise financeira do clube"),
 ];
 
 /// Queixas sobre o clube (o grupo "Club Unhappiness" do CM): chave com o prefixo `club_`.
-pub const CLUB_REASONS: [(&str, &str); 5] = [
+pub const CLUB_REASONS: [(&str, &str); 12] = [
     ("club_depth", "Acha que o clube precisa de mais profundidade no elenco"),
     ("club_value", "Acha irrealista a avaliação que o clube faz dele"),
     ("club_facilities", "Descontente com as instalações de treino do clube"),
     ("club_ambition", "Duvida das ambições do clube"),
     ("club_results", "Insatisfeito com os resultados do clube"),
+    ("club_best_position", "Acha que a melhor posição dele é outra"),
+    ("club_competition", "Acha que há concorrência demais por um lugar no time"),
+    ("club_positions", "Acha que o time renderia mais com cada um na sua melhor posição"),
+    ("club_listen", "Acha que o treinador não ouve os jogadores"),
+    ("club_discipline", "Preocupado com a falta de disciplina no clube"),
+    ("club_harmony", "Desanimado com a falta de harmonia no clube"),
+    ("club_referees", "Acha que os árbitros o perseguem"),
 ];
 
 /// Os motivos pessoais de uma queixa antiga que levam o jogador a desabafar na imprensa.
@@ -110,7 +128,7 @@ fn grudge_days(reason: &str) -> Option<i32> {
     Some(match reason {
         "subbed" => 10,
         "replacement" => 15,
-        "support" | "remarks" | "teammate_sold" => 30,
+        "support" | "remarks" | "teammate_sold" | "personal" => 30,
         "signed" | "youngster_sold" => 45,
         "position" | "unfair" | "trust" => 60,
         "bigger" | "teammate" => 90,
@@ -159,6 +177,8 @@ const REQUEST_AFTER: i32 = 28;
 const REQUEST_DAYS: i32 = 7;
 /// Moral que perde quando o treinador recusa o pedido (ou o põe na lista sem ele pedir).
 const REFUSED_MORALE: i32 = 3;
+/// Dias de contrato a partir dos quais um clube da IA não deixa sair um dos 11 melhores.
+const AI_KEEPS_CONTRACT: i32 = 365;
 pub(super) const LISTED_MORALE: i32 = 2;
 
 pub fn reason_text(key: &str) -> &'static str {
@@ -167,6 +187,7 @@ pub fn reason_text(key: &str) -> &'static str {
 
 /// O que o clube é hoje, para as queixas sobre ele.
 struct ClubMood {
+    club: i32,
     main: usize,
     keepers: usize,
     training: i32,
@@ -175,22 +196,31 @@ struct ClubMood {
     behind: i32,
 }
 
-/// O que o treinador sabe de um jogador do plantel para os motivos.
-struct Unhappy {
-    id: i32,
-    rank: usize,
-    age: i32,
+/// O que se sabe de um jogador do plantel para os motivos.
+pub(super) struct Unhappy {
+    pub(super) id: i32,
+    /// Lugar no plantel pelo CA (0 = o melhor).
+    pub(super) rank: usize,
+    pub(super) age: i32,
     expires: Option<String>,
-    joined: Option<String>,
-    ambition: i32,
+    pub(super) joined: Option<String>,
+    pub(super) ambition: i32,
     loyalty: i32,
-    adaptability: i32,
+    pub(super) adaptability: i32,
+    pub(super) professionalism: i32,
+    pub(super) temperament: i32,
+    pub(super) ca: i32,
+    pub(super) wage: i64,
+    /// A linha (0 goleiro, 1 defesa, 2 meio, 3 ataque).
+    pub(super) line: i32,
+    /// A função no clube (só no clube do treinador).
+    pub(super) role: Option<String>,
     /// Estrangeiro que chegou ao clube durante o jogo.
-    moved_abroad: bool,
+    pub(super) moved_abroad: bool,
     /// Estrangeiro (não é da nação do clube).
     foreign: bool,
     listed: bool,
-    loaned_in: bool,
+    pub(super) loaned_in: bool,
 }
 
 impl Game {
@@ -201,10 +231,12 @@ impl Game {
 
     /// Um motivo com o que aconteceu ("Bruno Fernandes", "aos 58' contra o Everton").
     pub(super) fn add_unhappy_with(&self, person: i32, reason: &str, detail: Option<&str>) -> Result<bool> {
-        Ok(self.world.conn.execute(
-            "INSERT OR IGNORE INTO unhappy (person_id, reason, since, detail) VALUES (?, ?, ?, ?)",
-            params![person, reason, self.date, detail],
-        )? > 0)
+        Ok(self
+            .world
+            .conn
+            .prepare_cached("INSERT OR IGNORE INTO unhappy (person_id, reason, since, detail) VALUES (?, ?, ?, ?)")?
+            .execute(params![person, reason, self.date, detail])?
+            > 0)
     }
 
     /// Quer sair: quer um clube maior ou um novo desafio, ou não o deixam sair.
@@ -217,7 +249,7 @@ impl Game {
     }
 
     pub(super) fn remove_unhappy(&self, person: i32, reason: &str) -> Result<()> {
-        self.world.conn.execute("DELETE FROM unhappy WHERE person_id = ? AND reason = ?", params![person, reason])?;
+        self.world.conn.prepare_cached("DELETE FROM unhappy WHERE person_id = ? AND reason = ?")?.execute(params![person, reason])?;
         Ok(())
     }
 
@@ -240,6 +272,7 @@ impl Game {
                     ("remarks", Some(d)) => format!("Chateado com o que {d} disse"),
                     ("teammate_sold", Some(d)) => format!("Chateado com a venda de {d}"),
                     ("youngster_sold", Some(d)) => format!("Desiludido com a venda de {d}, um dos jovens mais promissores"),
+                    ("mate_treated", Some(d)) => format!("Infeliz com o tratamento dado a {d}"),
                     _ => reason_text(&k).to_string(),
                 })
             })
@@ -258,7 +291,7 @@ impl Game {
     }
 
     /// Põe ou tira um motivo; devolve se é novo.
-    fn set_unhappy(&self, person: i32, reason: &str, on: bool) -> Result<bool> {
+    pub(super) fn set_unhappy(&self, person: i32, reason: &str, on: bool) -> Result<bool> {
         if on {
             return self.add_unhappy(person, reason);
         }
@@ -280,57 +313,70 @@ impl Game {
 
     /// O clube hoje: plantel principal, guarda-redes, instalações, reputação e a tabela face ao
     /// objectivo da Direcção.
-    fn club_mood(&self, squad: &[Unhappy]) -> Result<ClubMood> {
+    fn club_mood(&self, squad: &[Unhappy], club: i32, mine: bool) -> Result<ClubMood> {
         let main: Vec<i32> = squad.iter().filter(|p| !self.squads.state(p.id).reserve).map(|p| p.id).collect();
         let mut keepers = 0;
         for &id in &main {
             keepers += usize::from(self.is_keeper(id)?);
         }
         let (training, reputation, division): (Option<i32>, Option<i32>, Option<i32>) =
-            self.world.conn.query_row("SELECT training, reputation, division_id FROM clubs WHERE id = ?", [self.club_id], |r| {
+            self.world.conn.query_row("SELECT training, reputation, division_id FROM clubs WHERE id = ?", [club], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
-        let target: Option<i32> = self.world.conn.query_row("SELECT target FROM board WHERE id = 1", [], |r| r.get(0)).optional()?;
+        // O objectivo: o da Direcção no clube do treinador, o que se espera do clube nos outros
+        let target: Option<i32> = if mine {
+            self.world.conn.query_row("SELECT target FROM board WHERE id = 1", [], |r| r.get(0)).optional()?
+        } else {
+            Some(super::board::expectation(&self.world, club)?.0)
+        };
         let behind = match (division, target) {
             (Some(div), Some(target)) => {
-                self.table(div).iter().find(|r| r.club.id == self.club_id && r.played >= 8).map_or(0, |r| (r.position - target).max(0))
+                self.table(div).iter().find(|r| r.club.id == club && r.played >= 8).map_or(0, |r| (r.position - target).max(0))
             }
             _ => 0,
         };
-        Ok(ClubMood { main: main.len(), keepers, training: training.unwrap_or(0), reputation: reputation.unwrap_or(0), behind })
+        Ok(ClubMood { club, main: main.len(), keepers, training: training.unwrap_or(0), reputation: reputation.unwrap_or(0), behind })
     }
 
     /// Desabafo na imprensa, não se dar com um colega e as queixas do clube de um jogador.
     /// Devolve as queixas do clube que ele passou a ter hoje.
-    fn mood_reasons(&self, p: &Unhappy, mood: &ClubMood, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<Vec<&'static str>> {
+    fn mood_reasons(
+        &self,
+        p: &Unhappy,
+        mine: bool,
+        mood: &ClubMood,
+        extra: &[(&'static str, bool)],
+        fresh: &mut Vec<NewsItem>,
+        next_id: &mut i32,
+    ) -> Result<Vec<&'static str>> {
+        let club = mood.club;
         let (temperament, sportsmanship, reputation) = self.mood_traits(p.id)?;
         // Queixa antiga e mau feitio: vai à imprensa
         let old = date::add_days(&self.date, -VENT_AFTER).unwrap_or_default();
         let stale: bool = self
             .world
             .conn
-            .query_row(
-                // Depois de dizer que a imprensa interpretou mal, não volta a desabafar pela mesma queixa
-                &format!(
-                    "SELECT 1 FROM unhappy u WHERE u.person_id = ?1 AND u.reason IN ({GRIEVANCES}) AND u.since <= ?2
-                     AND NOT EXISTS (SELECT 1 FROM player_log l WHERE l.person_id = ?1 AND l.kind = 'misread' AND l.date >= u.since)"
-                ),
-                params![p.id, old],
-                |_| Ok(()),
-            )
+            // Depois de dizer que a imprensa interpretou mal, não volta a desabafar pela mesma queixa
+            .prepare_cached(&format!(
+                "SELECT 1 FROM unhappy u WHERE u.person_id = ?1 AND u.reason IN ({GRIEVANCES}) AND u.since <= ?2
+                 AND NOT EXISTS (SELECT 1 FROM player_log l WHERE l.person_id = ?1 AND l.kind = 'misread' AND l.date >= u.since)"
+            ))?
+            .query_row(params![p.id, old], |_| Ok(()))
             .optional()?
             .is_some();
         if self.set_unhappy(p.id, "vented", stale && temperament <= VENT_TEMPERAMENT)? {
             let name = self.person_name(p.id)?;
-            fresh.push(self.news_item(
-                *next_id,
-                "press",
-                format!("{name} desabafa na imprensa"),
-                format!("{name}, cansado de esperar, desabafou com os jornais: a situação dele no clube continua indefinida."),
-            ));
-            *next_id += 1;
-            self.change_fans(-1)?;
-            self.vent_remarks(p.id, &name)?;
+            if mine {
+                fresh.push(self.news_item(
+                    *next_id,
+                    "press",
+                    format!("{name} desabafa na imprensa"),
+                    format!("{name}, cansado de esperar, desabafou com os jornais: a situação dele no clube continua indefinida."),
+                ));
+                *next_id += 1;
+                self.change_fans(-1)?;
+            }
+            self.vent_remarks(club, p.id, &name)?;
         }
         // Um colega que ele detesta (as Preferências do CM) no plantel
         let enemy: Option<String> = self
@@ -340,7 +386,7 @@ impl Game {
                 "SELECT q.display_name FROM preferences f JOIN people q ON q.id = f.target_id
                  WHERE f.person_id = ? AND f.kind = 'person' AND f.liked = 0 AND q.club_id = ? AND q.is_player = 1 LIMIT 1",
             )?
-            .query_row([p.id, self.club_id], |r| r.get(0))
+            .query_row([p.id, club], |r| r.get(0))
             .optional()?;
         if let Some(name) = &enemy {
             self.add_unhappy_with(p.id, "teammate", Some(name))?;
@@ -354,7 +400,7 @@ impl Game {
                     .world
                     .conn
                     .prepare_cached("SELECT display_name FROM people WHERE club_id = ? AND is_player = 1 AND id <> ? ORDER BY id")?
-                    .query_map([self.club_id, p.id], |r| r.get(0))?
+                    .query_map([club, p.id], |r| r.get(0))?
                     .collect::<rusqlite::Result<_>>()?;
                 let mate = (!mates.is_empty()).then(|| mates[(rng.next_u32() as usize) % mates.len()].clone());
                 self.add_unhappy_with(p.id, "teammate", mate.as_deref())?;
@@ -364,7 +410,8 @@ impl Game {
         let asking: Option<Option<i64>> = self
             .world
             .conn
-            .query_row("SELECT asking FROM transfer_list WHERE person_id = ? AND transfer = 1", [p.id], |r| r.get(0))
+            .prepare_cached("SELECT asking FROM transfer_list WHERE person_id = ? AND transfer = 1")?
+            .query_row([p.id], |r| r.get(0))
             .optional()?;
         let unrealistic = match asking {
             Some(Some(asking)) => {
@@ -380,7 +427,7 @@ impl Game {
             ("club_results", p.rank < 14 && p.ambition >= 10 && mood.behind >= BEHIND_TARGET),
         ];
         let mut new = Vec::new();
-        for (key, on) in conditions {
+        for (key, on) in conditions.into_iter().chain(extra.iter().copied()) {
             if self.set_unhappy(p.id, key, on)? {
                 new.push(key);
             }
@@ -388,10 +435,11 @@ impl Game {
         Ok(new)
     }
 
-    /// No fim de um jogo do treinador: quem saiu substituído a jogar bem e quem jogou fora da
-    /// posição (ou voltou a estar à vontade).
-    pub(super) fn match_moods(&self, lines: &[crate::live::PlayerLine], against: &str) -> Result<()> {
-        // O plantel do treinador, do melhor para o pior (CA)
+    /// No fim de um jogo de um clube onde corre a insatisfação: quem saiu substituído a jogar
+    /// bem, quem jogou fora da posição (ou voltou a estar à vontade) e quem joga longe da
+    /// melhor posição.
+    pub(super) fn match_moods(&mut self, club: i32, lines: &[crate::live::PlayerLine], against: &str) -> Result<()> {
+        // O plantel, do melhor para o pior (CA)
         let mine: Vec<i32> = self
             .world
             .conn
@@ -399,14 +447,13 @@ impl Game {
                 "SELECT p.id FROM people p JOIN players pl ON pl.person_id = p.id WHERE p.club_id = ? AND p.is_player = 1
                  ORDER BY pl.current_ability DESC, p.id",
             )?
-            .query_map([self.club_id], |r| r.get(0))?
+            .query_map([club], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        let mut away = 0;
+        let mut ages = Vec::new();
         for l in lines.iter().filter(|l| !l.sub && mine.contains(&l.id)) {
-            let (ambition, temperament): (i32, i32) = self.world.conn.query_row(
-                "SELECT COALESCE(ambition, 10), COALESCE(temperament, 10) FROM people WHERE id = ?",
-                [l.id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
+            let (ambition, temperament, age, best) = self.match_traits(l.id)?;
+            ages.push((l.id, age));
             let early = l.off.is_some_and(|m| m < SUBBED_BEFORE) && !l.injured && !l.red;
             let starter = mine.iter().position(|&id| id == l.id).is_some_and(|r| r < 11);
             if early
@@ -424,8 +471,34 @@ impl Game {
             } else if l.fit >= POSITION_OK {
                 self.remove_unhappy(l.id, "position")?;
             }
+            // Uma função boa, mas longe da melhor dele: jogos seguidos
+            let off = l.fit >= POSITION_OK && l.fit <= best - super::squad_moods::OFF_BEST;
+            let s = self.squads.states.entry(l.id).or_default();
+            s.offbest = if off { s.offbest + 1 } else { 0 };
+            let games = s.offbest;
+            self.set_unhappy(l.id, "club_best_position", games >= super::squad_moods::OFF_BEST_GAMES)?;
+            away += usize::from(off || l.fit < POSITION_BAD);
+        }
+        // Muitos titulares fora da melhor posição: os veteranos acham que o time renderia mais
+        let wasted = away >= super::squad_moods::WASTED_STARTERS;
+        for (id, age) in ages {
+            self.set_unhappy(id, "club_positions", wasted && age >= super::squad_moods::WASTED_AGE)?;
         }
         Ok(())
+    }
+
+    /// Ambição, temperamento, idade e a nota na melhor função de um jogador.
+    fn match_traits(&self, person: i32) -> Result<(i32, i32, i32, i32)> {
+        let (ambition, temperament, birth, year, best): (i32, i32, Option<String>, Option<i32>, i32) = self
+            .world
+            .conn
+            .prepare_cached(&format!(
+                "SELECT COALESCE(p.ambition, 10), COALESCE(p.temperament, 10), p.birth_date, p.birth_year, {}
+                 FROM people p JOIN players pl ON pl.person_id = p.id WHERE p.id = ?",
+                super::squad_moods::best_fit_sql()
+            ))?
+            .query_row([person], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        Ok((ambition, temperament, age_on(birth.as_deref(), year, &self.date), best))
     }
 
     pub(super) fn change_morale(&mut self, person: i32, delta: i32) {
@@ -468,63 +541,52 @@ impl Game {
             .query_row([person], |r| r.get(0))?)
     }
 
-    fn squad_unhappy(&self) -> Result<Vec<Unhappy>> {
-        type Row = (i32, Option<String>, Option<i32>, Option<String>, Option<String>, [i32; 3], bool, bool, bool, bool);
-        let rows: Vec<Row> = self
+    /// O plantel de um clube, do melhor para o pior (CA).
+    pub(super) fn squad_unhappy(&self, club: i32) -> Result<Vec<Unhappy>> {
+        let date = &self.date;
+        let rows: Vec<Unhappy> = self
             .world
             .conn
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT p.id, p.birth_date, p.birth_year, p.contract_expires, p.club_joined,
                         COALESCE(p.ambition, 10), COALESCE(p.loyalty, 10), COALESCE(p.adaptability, 10),
                         COALESCE(p.nation_id <> c.nation_id AND COALESCE(p.second_nation_id, 0) <> c.nation_id
                           AND EXISTS (SELECT 1 FROM transfers t WHERE t.date = p.club_joined AND t.person_id = p.id AND t.to_club = p.club_id), 0),
                         EXISTS (SELECT 1 FROM transfer_list l WHERE l.person_id = p.id AND l.transfer = 1),
                         EXISTS (SELECT 1 FROM loans o WHERE o.person_id = p.id AND o.parent_id <> p.club_id),
-                        COALESCE(p.nation_id <> c.nation_id AND COALESCE(p.second_nation_id, 0) <> c.nation_id, 0)
+                        COALESCE(p.nation_id <> c.nation_id AND COALESCE(p.second_nation_id, 0) <> c.nation_id, 0),
+                        COALESCE(p.professionalism, 10), COALESCE(p.temperament, 10), COALESCE(pl.current_ability, 1),
+                        COALESCE(p.wage, 0), {}, (SELECT role FROM squad_roles s WHERE s.person_id = p.id)
                  FROM people p JOIN players pl ON pl.person_id = p.id LEFT JOIN clubs c ON c.id = p.club_id
                  WHERE p.club_id = ? AND p.is_player = 1 AND p.id NOT IN (SELECT person_id FROM ghosts)
                  ORDER BY pl.current_ability DESC, p.id",
-            )?
-            .query_map([self.club_id], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    [r.get(5)?, r.get(6)?, r.get(7)?],
-                    r.get(8)?,
-                    r.get(9)?,
-                    r.get(10)?,
-                    r.get(11)?,
-                ))
+                super::press_moods::role_sql()
+            ))?
+            .query_map([club], |r| {
+                let (birth, birth_year): (Option<String>, Option<i32>) = (r.get(1)?, r.get(2)?);
+                Ok(Unhappy {
+                    id: r.get(0)?,
+                    rank: 0,
+                    age: age_on(birth.as_deref(), birth_year, date),
+                    expires: r.get(3)?,
+                    joined: r.get(4)?,
+                    ambition: r.get(5)?,
+                    loyalty: r.get(6)?,
+                    adaptability: r.get(7)?,
+                    moved_abroad: r.get(8)?,
+                    listed: r.get(9)?,
+                    loaned_in: r.get(10)?,
+                    foreign: r.get(11)?,
+                    professionalism: r.get(12)?,
+                    temperament: r.get(13)?,
+                    ca: r.get(14)?,
+                    wage: r.get(15)?,
+                    line: r.get(16)?,
+                    role: r.get(17)?,
+                })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        Ok(rows
-            .into_iter()
-            .enumerate()
-            .map(
-                |(
-                    rank,
-                    (id, birth, birth_year, expires, joined, [ambition, loyalty, adaptability], moved_abroad, listed, loaned_in, foreign),
-                )| {
-                    Unhappy {
-                        id,
-                        rank,
-                        age: age_on(birth.as_deref(), birth_year, &self.date),
-                        expires,
-                        joined,
-                        ambition,
-                        loyalty,
-                        adaptability,
-                        moved_abroad,
-                        foreign,
-                        listed,
-                        loaned_in,
-                    }
-                },
-            )
-            .collect())
+        Ok(rows.into_iter().enumerate().map(|(rank, p)| Unhappy { rank, ..p }).collect())
     }
 
     /// Às segundas: motivos novos e resolvidos, a moral e os pedidos para sair.
@@ -532,23 +594,73 @@ impl Game {
         if date::weekday(&self.date) != Some(1) {
             return Ok(());
         }
-        // Quem saiu do clube leva os motivos com ele; os de enchimento nunca se queixam
-        self.world.conn.execute("DELETE FROM unhappy WHERE person_id NOT IN (SELECT id FROM people WHERE club_id = ?)", [self.club_id])?;
+        let clubs = self.living_clubs()?;
+        let ids = clubs.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+        // Fora das ligas vivas não há motivos; quem mudou de clube deixa os do antigo; os de
+        // enchimento nunca se queixam
+        self.world
+            .conn
+            .execute(&format!("DELETE FROM unhappy WHERE person_id NOT IN (SELECT id FROM people WHERE club_id IN ({ids}))"), [])?;
+        self.world.conn.execute(
+            "DELETE FROM unhappy WHERE since < (SELECT p.club_joined FROM people p WHERE p.id = unhappy.person_id AND length(p.club_joined) >= 10)",
+            [],
+        )?;
         self.world.conn.execute("DELETE FROM unhappy WHERE person_id IN (SELECT person_id FROM ghosts)", [])?;
         let today = date::parse(&self.date).unwrap_or(0);
         self.forget_grudges(today)?;
-        self.press_moods_day(fresh, next_id)?;
-        let squad = self.squad_unhappy()?;
-        // Há quanto tempo o treinador está no clube
-        let manager_days: i32 = self
+        for club in clubs {
+            let mine = club == self.club_id && !self.sacked();
+            self.unhappy_club(club, mine, today, fresh, next_id)?;
+        }
+        // A moral desce até ao teto dos insatisfeitos (as queixas do clube pesam um terço)
+        let counts: Vec<(i32, i32)> = self
             .world
             .conn
-            .query_row("SELECT club_joined FROM people WHERE id = ?", [self.manager_id], |r| r.get::<_, Option<String>>(0))?
-            .as_deref()
-            .and_then(date::parse)
-            .map_or(i32::MAX, |j| today - j);
-        let mood = self.club_mood(&squad)?;
-        let talk = self.transfer_talk_time()?;
+            .prepare_cached(
+                "SELECT person_id, SUM(CASE WHEN substr(reason, 1, 5) = 'club_' THEN 1 ELSE 3 END) FROM unhappy
+                 GROUP BY person_id ORDER BY person_id",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, weight) in counts {
+            let cap = (12 - MORALE_PER_REASON * weight / 3).max(4);
+            let s = self.squads.states.entry(id).or_default();
+            if s.morale > cap {
+                s.morale = (s.morale - 2).max(cap);
+            }
+        }
+        Ok(())
+    }
+
+    /// Os clubes onde corre a insatisfação: o do treinador e os das ligas vivas.
+    pub(super) fn living_clubs(&self) -> Result<Vec<i32>> {
+        let mut clubs = self.managed_clubs()?;
+        if !clubs.contains(&self.club_id) {
+            clubs.push(self.club_id);
+        }
+        Ok(clubs)
+    }
+
+    /// Os motivos de um clube. No do treinador (`mine`) há notícias, mensagens e o que depende
+    /// dele (treino, folgas); nos da IA o clube responde logo aos pedidos para sair.
+    fn unhappy_club(&mut self, club: i32, mine: bool, today: i32, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
+        self.press_moods_day(club, mine, fresh, next_id)?;
+        let squad = self.squad_unhappy(club)?;
+        // Há quanto tempo o treinador está no clube
+        let coach = if mine { Some(self.manager_id) } else { self.coach_of(club)?.map(|c| c.0) };
+        let manager_days: i32 = match coach {
+            Some(c) => self
+                .world
+                .conn
+                .query_row("SELECT club_joined FROM people WHERE id = ?", [c], |r| r.get::<_, Option<String>>(0))?
+                .as_deref()
+                .and_then(date::parse)
+                .map_or(i32::MAX, |j| today - j),
+            None => i32::MAX,
+        };
+        let mood = self.club_mood(&squad, club, mine)?;
+        let talk = self.transfer_talk_time(club)?;
+        let ctx = self.mood_context(club, coach, &squad)?;
         // As queixas novas do clube, agrupadas por motivo (uma notícia por motivo, não por jogador)
         let mut club_new: std::collections::BTreeMap<&'static str, Vec<i32>> = Default::default();
         for p in &squad {
@@ -568,7 +680,7 @@ impl Game {
             // ver o futuro esclarecido
             // Na lista (de transferências ou de empréstimos) o futuro já está esclarecido
             if reserve && !young_reserve && !self.on_any_list(p.id)? {
-                if self.add_unhappy(p.id, "future")? {
+                if self.add_unhappy(p.id, "future")? && mine {
                     let name = self.person_name(p.id)?;
                     fresh.push(self.news_item(
                         *next_id,
@@ -589,7 +701,7 @@ impl Game {
             // conversa, espera)
             let left = p.expires.as_deref().and_then(date::parse).map_or(0, |e| e - today);
             let wants = p.rank < 15 && p.age < 33 && !p.loaned_in && left < contract_days(p.rank, p.ambition, p.loyalty);
-            if wants && (manager_days < NEW_MANAGER_GRACE || self.open_offer(p.id)?.is_some()) {
+            if wants && (manager_days < NEW_MANAGER_GRACE || (mine && self.open_offer(p.id)?.is_some())) {
                 // Ainda não se queixa (o motivo que já tinha fica)
             } else if wants {
                 if self.add_unhappy(p.id, "contract")? {
@@ -617,14 +729,16 @@ impl Game {
             } else {
                 self.remove_unhappy(p.id, "homesick")?;
             }
-            // O programa de treino (marco 3.17)
-            if self.training_grievance(p.id)? {
+            // O programa de treino (marco 3.17, só o do treinador)
+            if mine && self.training_grievance(p.id)? {
                 if self.add_unhappy(p.id, "training")? {
                     new.push("training");
                 }
             } else {
                 self.remove_unhappy(p.id, "training")?;
             }
+            // O treinador, o adjunto, a cidade, a vida, o papel, o salário, os colegas, as finanças
+            new.extend(self.personal_moods(p, &ctx, today)?);
             // Por vontade própria: um clube maior ou um novo desafio
             if manager_days >= NEW_MANAGER_GRACE
                 && let Some(key) = self.itchy_feet(p, &mood, today, talk)?
@@ -633,14 +747,19 @@ impl Game {
                 new.push(key);
             }
             // Desabafos, colegas e as queixas do clube
-            for key in self.mood_reasons(p, &mood, fresh, next_id)? {
+            let extra = self.club_moods(p, &ctx)?;
+            for key in self.mood_reasons(p, mine, &mood, &extra, fresh, next_id)? {
                 club_new.entry(key).or_default().push(p.id);
             }
             // Já está na lista: deixam-no sair
             if p.listed {
                 self.remove_unhappy(p.id, "blocked")?;
             }
-            if !new.is_empty() {
+            // Vários motivos com o treinador ao mesmo tempo
+            if self.manager_moods(p.id)? {
+                new.push("manager_unhappy");
+            }
+            if !new.is_empty() && mine {
                 let name = self.person_name(p.id)?;
                 let why: Vec<&str> = new.iter().map(|k| reason_text(k)).collect();
                 fresh.push(self.news_item(
@@ -652,7 +771,7 @@ impl Game {
                 *next_id += 1;
             }
         }
-        for (key, ids) in club_new {
+        for (key, ids) in club_new.into_iter().filter(|_| mine) {
             let names: Vec<String> = ids.iter().take(3).map(|&id| self.person_name(id)).collect::<Result<_>>()?;
             let more = ids.len().saturating_sub(3);
             let who = match (names.as_slice(), more) {
@@ -667,23 +786,6 @@ impl Game {
                 format!("{who}: {}.", reason_text(key).to_lowercase()),
             ));
             *next_id += 1;
-        }
-        // A moral desce até ao teto dos insatisfeitos (as queixas do clube pesam um terço)
-        let counts: Vec<(i32, i32)> = self
-            .world
-            .conn
-            .prepare_cached(
-                "SELECT person_id, SUM(CASE WHEN substr(reason, 1, 5) = 'club_' THEN 1 ELSE 3 END) FROM unhappy
-                 GROUP BY person_id ORDER BY person_id",
-            )?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        for (id, weight) in counts {
-            let cap = (12 - MORALE_PER_REASON * weight / 3).max(4);
-            let s = self.squads.states.entry(id).or_default();
-            if s.morale > cap {
-                s.morale = (s.morale - 2).max(cap);
-            }
         }
         // Os jovens das reservas sem motivos estão contentes: a moral sobe até à inicial
         let mut young: Vec<i32> = Vec::new();
@@ -702,7 +804,7 @@ impl Game {
         }
         // Com saudades há semanas e sem folga: pode faltar sem autorização
         let homesick_since = date::add_days(&self.date, -AWOL_AFTER).unwrap_or_default();
-        for p in &squad {
+        for p in squad.iter().filter(|_| mine) {
             let long: bool = self
                 .world
                 .conn
@@ -758,12 +860,28 @@ impl Game {
                 .query_row("SELECT 1 FROM unhappy WHERE person_id = ? AND reason = 'blocked'", [p.id], |r| r.get::<_, i32>(0))
                 .optional()?
                 .is_some();
-            let Some(reason) =
-                reasons.iter().find(|r| matches!(r.as_str(), "starter" | "bigger" | "challenge" | "contract" | "future" | "club_ambition"))
-            else {
+            // Na IA o contrato não leva ao pedido: o clube renova no fim da temporada
+            let Some(reason) = reasons.iter().find(|r| {
+                matches!(r.as_str(), "starter" | "bigger" | "challenge" | "future" | "club_ambition") || (mine && r.as_str() == "contract")
+            }) else {
                 continue;
             };
             if blocked || self.open_offer(p.id)?.is_some() {
+                continue;
+            }
+            if !mine {
+                // O clube da IA responde logo: o indispensável (dos 11 melhores, com mais de um
+                // ano de contrato) fica; os outros vão para a lista a pedido
+                let left = p.expires.as_deref().and_then(date::parse).map_or(0, |e| e - today);
+                if p.rank < 11 && left > AI_KEEPS_CONTRACT {
+                    self.refuse_request(p.id)?;
+                } else {
+                    let value = self.world.market_value_of(p.id, &self.date)?.unwrap_or(0);
+                    self.world.conn.execute(
+                        "INSERT OR REPLACE INTO transfer_list (person_id, transfer, loan, asking, requested) VALUES (?, 1, 0, ?, 1)",
+                        params![p.id, crate::finance::round_money(value as f64).max(10_000)],
+                    )?;
+                }
                 continue;
             }
             let until = date::add_days(&self.date, REQUEST_DAYS).unwrap_or_default();
@@ -820,8 +938,8 @@ impl Game {
     }
 
     /// Fala-se de saídas: a janela do clube está aberta ou abre dentro de [`WINDOW_NEAR`] dias.
-    fn transfer_talk_time(&self) -> Result<bool> {
-        let next = super::market::next_window(self.kind_of(self.club_id)?, &self.date);
+    fn transfer_talk_time(&self, club: i32) -> Result<bool> {
+        let next = super::market::next_window(self.kind_of(club)?, &self.date);
         Ok(date::parse(&next).zip(date::parse(&self.date)).is_some_and(|(n, t)| n - t <= WINDOW_NEAR))
     }
 
@@ -882,7 +1000,8 @@ impl Game {
         Ok(self
             .world
             .conn
-            .query_row("SELECT 1 FROM absences WHERE person_id = ? AND kind = 'leave'", [person], |_| Ok(()))
+            .prepare_cached("SELECT 1 FROM absences WHERE person_id = ? AND kind = 'leave'")?
+            .query_row([person], |_| Ok(()))
             .optional()?
             .is_some())
     }
@@ -984,7 +1103,7 @@ mod tests {
             favourite_club: None,
         };
         let mut g = Game::create(&path, &dir, &new, 7).unwrap();
-        let squad = g.squad_unhappy().unwrap();
+        let squad = g.squad_unhappy(g.club_id).unwrap();
         let star = squad.iter().find(|p| p.rank < 11 && p.age >= 20 && !p.loaned_in).unwrap().id;
         g.world.conn.execute("UPDATE people SET ambition = 18, contract_expires = '2029-06-30' WHERE id = ?", [star]).unwrap();
         g.squads.states.entry(star).or_default().missed = STARTER_MISSED;
@@ -1084,7 +1203,7 @@ mod tests {
             favourite_club: None,
         };
         let mut g = Game::create(&path, &dir, &new, 11).unwrap();
-        let squad = g.squad_unhappy().unwrap();
+        let squad = g.squad_unhappy(g.club_id).unwrap();
         let monday = |g: &mut Game, d: &str| {
             g.date = d.into();
             let (mut fresh, mut id) = (Vec::new(), 1000);
@@ -1194,7 +1313,7 @@ mod tests {
             favourite_club: None,
         };
         let mut g = Game::create(&path, &dir, &new, 7).unwrap();
-        let squad = g.squad_unhappy().unwrap();
+        let squad = g.squad_unhappy(g.club_id).unwrap();
         let star = squad.iter().find(|p| p.rank < 8 && !p.loaned_in).unwrap().id;
         let monday = |g: &mut Game, d: &str| {
             g.date = d.into();
@@ -1273,12 +1392,12 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert!(best.iter().position(|&id| id == other).is_some_and(|r| r < 11), "o escolhido é titular");
-        g.match_moods(&[line(other, 6, Some(55), 7.8)], "Santos").unwrap();
+        g.match_moods(PALMEIRAS, &[line(other, 6, Some(55), 7.8)], "Santos").unwrap();
         let reasons = g.unhappy_reasons(other).unwrap();
         assert!(reasons.iter().any(|r| r.starts_with("Descontente por ter sido substituído aos 55' contra o Santos")), "{reasons:?}");
         assert!(reasons.contains(&reason_text("position").to_string()));
         // À vontade na posição e a acabar o jogo: a queixa da posição passa
-        g.match_moods(&[line(other, 15, None, 6.0)], "Santos").unwrap();
+        g.match_moods(PALMEIRAS, &[line(other, 15, None, 6.0)], "Santos").unwrap();
         assert!(!g.unhappy_reasons(other).unwrap().contains(&reason_text("position").to_string()));
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);

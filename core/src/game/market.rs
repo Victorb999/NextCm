@@ -657,7 +657,13 @@ impl Game {
     /// uma posição abaixo do mínimo. Quem pede para sair fica marcado (`requested`). Os jovens fora
     /// dos planos vão para a lista de empréstimos.
     fn ai_listings(&mut self, club: i32, market: &Market, loaned: &HashSet<i32>, bonus: &HashMap<i32, i32>) -> Result<()> {
-        self.world.conn.execute("DELETE FROM transfer_list WHERE person_id IN (SELECT id FROM people WHERE club_id = ?)", [club])?;
+        // Fica quem o clube pôs na lista a pedido e ainda quer sair (`unhappy::unhappy_club`)
+        self.world.conn.execute(
+            "DELETE FROM transfer_list WHERE person_id IN (SELECT id FROM people WHERE club_id = ?)
+               AND NOT (requested = 1 AND transfer = 1 AND person_id IN
+                 (SELECT person_id FROM unhappy WHERE reason IN ('starter', 'bigger', 'challenge', 'future', 'club_ambition')))",
+            [club],
+        )?;
         // Os planos contam com todos (os emprestados ao clube também ocupam um lugar); as listas não
         let all: Vec<&Listing> = market.squad(club).collect();
         let spare = out_of_plans(&all);
@@ -742,7 +748,16 @@ impl Game {
             .collect::<rusqlite::Result<_>>()?;
         let debt = self.debt_level(club)? as i32;
         let pull = self.club_rep(club)? + bonus.get(&club).copied().unwrap_or(0);
-        let frustrated = self.frustrated_ids(club)?;
+        // Os frustrados por uma proposta recusada e os que querem sair (a insatisfação)
+        let mut frustrated = self.frustrated_ids(club)?;
+        frustrated.extend(
+            conn.prepare_cached(
+                "SELECT u.person_id FROM unhappy u JOIN people p ON p.id = u.person_id
+                 WHERE p.club_id = ? AND u.reason IN ('bigger', 'challenge', 'blocked')",
+            )?
+            .query_map([club], |r| r.get::<_, i32>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?,
+        );
         Ok(SellContext { coach_likes, hates_coach, feuds, temper, debt, pull, frustrated })
     }
 

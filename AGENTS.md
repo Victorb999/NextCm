@@ -35,7 +35,7 @@ Core em Rust, desktop em Tauri 2, interface em React + TypeScript + Tailwind, da
 | `core/src/game/fair_play.rs` | Fair-play financeiro (avisos e proibição de contratar) e o relatório da economia para a CLI |
 | `core/src/game/market.rs` | Mercado da IA nas janelas: compras, livres, empréstimos, dispensas, histórico `transfers` |
 | `core/src/game/deals.rs` | Mercado do treinador: propostas (`offers`), respostas, contratos, renovações, lista de transferências |
-| `core/src/game/unhappy.rs` | Insatisfação do plantel do treinador (motivos, moral) e pedidos para sair |
+| `core/src/game/unhappy.rs`, `squad_moods.rs` | Insatisfação (motivos, moral) e pedidos para sair, no elenco do treinador e nos clubes da IA das ligas vivas; `squad_moods` tem os motivos do treinador, auxiliar, cidade, papel, salário, posição, disciplina, harmonia |
 | `core/src/game/rumours.rs`, `press_moods.rs` | Especulações da imprensa (aba Contratos e Imprensa) e os motivos de insatisfação ligados a elas: substituto (mensagem Desmentir/Confirmar), contratou outro, confiança, apoio, vendas, "a imprensa interpretou mal" |
 | `core/src/game/blocked_move.rs` | O jogador que o clube não deixou sair: recusada uma proposta a sério, pode ficar insatisfeito e pedir para sair (treinador e IA) |
 | `core/src/game/scouting.rs` | Conhecimento dos jogadores (atributos tapados), Observar Jogador, relatórios dos olheiros, orçamento limitado |

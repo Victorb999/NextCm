@@ -505,7 +505,8 @@ impl Game {
         let unhappy: HashSet<i32> = self
             .world
             .conn
-            .prepare("SELECT DISTINCT person_id FROM unhappy")?
+            // Querer um contrato novo não é querer sair; as queixas do clube pesam pouco
+            .prepare("SELECT DISTINCT person_id FROM unhappy WHERE reason <> 'contract' AND substr(reason, 1, 5) <> 'club_'")?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         // Os de enchimento são temporários: no fim do contrato saem sem aviso e são apagados

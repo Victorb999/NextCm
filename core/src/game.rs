@@ -84,6 +84,7 @@ mod season;
 mod season_reputation;
 mod season_review;
 mod shortlist;
+mod squad_moods;
 mod squad_view;
 mod staff_fill;
 mod staff_hire;
@@ -208,7 +209,8 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 81: o PA dos juniores já criados sorteado de novo com a conta do 4.0 (`Game::rebalance_youth`).
 /// 84: os cartões dos preparadores sobre o elenco (`staff_reports`), na aba Relatórios.
 /// 85: a folha a mais dada no editor (`board.wage_extra`), sem sair dos fundos.
-pub const SAVE_VERSION: i32 = 85;
+/// 86: os jogos seguidos fora da melhor posição (`player_state.offbest`), insatisfação.
+pub const SAVE_VERSION: i32 = 86;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -963,6 +965,7 @@ impl Game {
             tx.execute_batch(news_subs::NEWS_SUBS_SCHEMA)?;
             tx.execute_batch(news_archive::NEWS_ARCHIVE_SCHEMA)?;
             tx.execute_batch(blocked_move::BLOCKED_SCHEMA)?;
+            tx.execute_batch(squad_moods::OFFBEST_SCHEMA)?;
             // O saldo do 1.º dia: o do banco escalado, até uma parte das receitas
             let banks: Vec<(i32, i64, i32, Option<i32>)> = tx
                 .prepare("SELECT id, cash, COALESCE(reputation, 0), division_id FROM clubs WHERE cash > 0")?
@@ -1654,6 +1657,12 @@ impl Game {
             world.conn.execute("UPDATE game SET version = 85", [])?;
             version = 85;
         }
+        // Save 86: os jogos seguidos fora da melhor posição
+        if version == 85 {
+            world.conn.execute_batch(squad_moods::OFFBEST_SCHEMA)?;
+            world.conn.execute("UPDATE game SET version = 86", [])?;
+            version = 86;
+        }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
                 "Jogo salvo numa versão diferente do NextCM (formato {version}, esperado {SAVE_VERSION})."
@@ -1718,7 +1727,7 @@ impl Game {
         let states = world
             .conn
             .prepare(
-                "SELECT person_id, condition, morale, yellows, suspended, injury, injury_until, apps, missed, reserve FROM player_state",
+                "SELECT person_id, condition, morale, yellows, suspended, injury, injury_until, apps, missed, reserve, offbest FROM player_state",
             )?
             .query_map([], |r| {
                 Ok((
@@ -1731,6 +1740,7 @@ impl Game {
                         injury_until: r.get(6)?,
                         apps: r.get(7)?,
                         missed: r.get(8)?,
+                        offbest: r.get(10)?,
                         reserve: r.get::<_, i32>(9)? != 0,
                     },
                 ))
@@ -1954,8 +1964,8 @@ impl Game {
         tx.execute("DELETE FROM player_state", [])?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO player_state (person_id, condition, morale, yellows, suspended, injury, injury_until, apps, missed, reserve)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO player_state (person_id, condition, morale, yellows, suspended, injury, injury_until, apps, missed, reserve, offbest)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )?;
             for (id, st) in &self.squads.states {
                 if *st != PlayerState::default() {
@@ -1969,7 +1979,8 @@ impl Game {
                         st.injury_until,
                         st.apps,
                         st.missed,
-                        st.reserve as i32
+                        st.reserve as i32,
+                        st.offbest
                     ])?;
                 }
             }
@@ -2358,6 +2369,7 @@ impl Game {
         let leaders = self.leaders()?;
         let shortlist = self.shortlist_ids()?;
         let mut internationals_played: Vec<String> = Vec::new();
+        let living: std::collections::HashSet<i32> = self.living_clubs()?.into_iter().collect();
         for (i, live) in &mut day.games {
             if !live.finished() {
                 live.hand_over();
@@ -2434,7 +2446,18 @@ impl Game {
             let m = &self.matches[*i];
             if self.comp_mode(m.competition_id) == leagues::LeagueMode::Play && !internationals::is_national_comp(m.competition_id) {
                 self.record_match(m.id, m.competition_id, [m.home_id, m.away_id], [live.player_lines(0), live.player_lines(1)])?;
+                // Substituídos, fora da posição: nos clubes onde corre a insatisfação (o amigável não conta)
+                if m.competition_id != friendlies::CLUB_FRIENDLY {
+                    let (home, away) = (m.home_id, m.away_id);
+                    for (side, club, other) in [(0, home, away), (1, away, home)] {
+                        if living.contains(&club) {
+                            let against = self.club(other).short_name;
+                            self.match_moods(club, &live.player_lines(side), &against)?;
+                        }
+                    }
+                }
             }
+            let m = &self.matches[*i];
             if (m.home_id == self.club_id || m.away_id == self.club_id) && !self.sacked() {
                 fresh.push(self.result_news(next_id, m, live));
                 next_id += 1;
@@ -2447,9 +2470,6 @@ impl Game {
                 if m.competition_id == friendlies::CLUB_FRIENDLY {
                     continue;
                 }
-                let side = usize::from(m.home_id != self.club_id);
-                let against = self.club(if side == 0 { m.away_id } else { m.home_id }).short_name;
-                self.match_moods(&live.player_lines(side), &against)?;
                 let (h, a) = live.score();
                 let (ours, theirs) = if m.home_id == self.club_id { (h, a) } else { (a, h) };
                 // Expulsões e cartões: motivo para uma queixa à Liga

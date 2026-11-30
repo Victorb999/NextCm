@@ -291,8 +291,10 @@ impl Game {
             "UPDATE offers SET status = 'withdrawn' WHERE kind = 'job' AND buyer <> ? AND status IN ('applied', 'pending')",
             [club],
         )?;
+        // Os motivos do elenco antigo eram com este treinador; os do novo ficam
+        self.world.conn.execute("DELETE FROM unhappy WHERE person_id IN (SELECT id FROM people WHERE club_id = ?)", [old])?;
         self.world.conn.execute_batch(
-            "DELETE FROM contract_talks; DELETE FROM unhappy; DELETE FROM scout_tasks; DELETE FROM scout_finds; DELETE FROM scouting;
+            "DELETE FROM contract_talks; DELETE FROM scout_tasks; DELETE FROM scout_finds; DELETE FROM scouting;
              DELETE FROM talks; DELETE FROM squad_roles; DELETE FROM training_players;",
         )?;
         self.world.conn.execute("DELETE FROM vacancies WHERE club_id = ?", [club])?;
