@@ -110,9 +110,11 @@ impl Game {
         let ids = squad.iter().map(|p| p.id.to_string()).collect::<Vec<_>>().join(",");
         let since = date::add_days(&self.date, -DISCIPLINE_DAYS).unwrap_or_default();
         let reds: HashMap<i32, i32> = conn
-            .prepare_cached(
-                "SELECT person_id, COUNT(*) FROM player_matches WHERE club = ? AND cards = 2 AND date >= ? GROUP BY person_id ORDER BY person_id",
-            )?
+            // Pelo elenco (índice person_id, date): só com o clube varria todos os jogos guardados
+            .prepare(&format!(
+                "SELECT person_id, COUNT(*) FROM player_matches WHERE person_id IN ({ids}) AND club = ? AND cards = 2 AND date >= ?
+                 GROUP BY person_id"
+            ))?
             .query_map(params![club, since], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         let fines: i64 = conn.query_row(

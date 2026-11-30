@@ -538,6 +538,9 @@ impl Game {
                 self.world
                     .conn
                     .execute("INSERT INTO player_log (person_id, kind, date) VALUES (?, 'renewed', ?)", params![o.person, self.date])?;
+                // Assinou: as queixas do contrato e do salário acabam já, não na segunda-feira
+                self.remove_unhappy(o.person, "contract")?;
+                self.remove_unhappy(o.person, "paid")?;
                 let postponed = self.retiring(o.person)?.is_some();
                 self.cancel_retirement(o.person)?;
                 self.post_news(

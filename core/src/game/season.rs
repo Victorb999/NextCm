@@ -618,6 +618,8 @@ impl Game {
                     self.world
                         .conn
                         .execute("INSERT INTO player_log (person_id, kind, date) VALUES (?, 'renewed', ?)", params![r.id, self.date])?;
+                    self.remove_unhappy(r.id, "contract")?;
+                    self.remove_unhappy(r.id, "paid")?;
                     // O salário novo: até aos 30, o que pede pelo valor de hoje (pelo menos +10%);
                     // os mais velhos ficam com o que têm
                     if age <= RAISE_UNTIL && playable {
