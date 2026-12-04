@@ -3,8 +3,8 @@
 export type NewsItem = { id: number, date: string, 
 /**
  * "message" (mensagens), "competition", "injury", "transfer" (transferências do dia) e as
- * mensagens por assunto: "deal" (negócios), "contract" e "press" (Contratos e Imprensa),
- * "jobs" (Empregos).
+ * mensagens por assunto: "deal" (negócios), "contract", "press" e "rumour" (especulações
+ * dos jornais) em Contratos e Imprensa, "jobs" (Empregos).
  */
 kind: string, title: string, body: string, read: boolean, 
 /**

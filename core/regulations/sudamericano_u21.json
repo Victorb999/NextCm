@@ -1,0 +1,27 @@
+{
+  "competition": 461,
+  "name": "Sul-Americano Sub-21",
+  "order": 22,
+  "season": "international",
+  "cycle": {
+    "every": 2,
+    "from": 2025
+  },
+  "stages": [
+    {
+      "kind": "league",
+      "name": "",
+      "legs": 1,
+      "entrants": {
+        "nations": [
+          {
+            "continent": 5,
+            "count": 10,
+            "under21": true
+          }
+        ]
+      },
+      "dates": "w36 m37 w41 m42 w46 m47 w12 m13 w23"
+    }
+  ]
+}

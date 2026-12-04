@@ -134,6 +134,9 @@ pub struct PersonProfile {
     pub second_national_team_id: Option<i32>,
     pub international_apps: i32,
     pub international_goals: i32,
+    /// Jogos e gols pela sub-21 (de `intl_apps`, só no jogo).
+    pub u21_apps: i32,
+    pub u21_goals: i32,
     pub club: Option<ClubRef>,
     pub job: Option<String>,
     pub club_joined: Option<String>,
@@ -402,6 +405,8 @@ impl World {
                         second_national_team_id: r.get(18)?,
                         international_apps: r.get(8)?,
                         international_goals: r.get(9)?,
+                        u21_apps: 0,
+                        u21_goals: 0,
                         club: None,
                         job: r.get(11)?,
                         club_joined: r.get(12)?,

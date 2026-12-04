@@ -115,6 +115,12 @@ export default function PersonHeader({ p, action, tabs }: { p: PersonProfile | n
                   <b className="text-cm-yellow">{p.internationalGoals}</b> gols)
                 </>
               )}
+              {p.u21Apps > 0 && (
+                <>
+                  {' '}
+                  (<b className="text-cm-yellow">{p.u21Apps}</b> sub-21 / <b className="text-cm-yellow">{p.u21Goals}</b> gols)
+                </>
+              )}
               {pl && !p.ghost && !p.retired && (
                 <>
                   {dot}Valor: <b className="text-cm-mint">{money(pl.value) || '-'}</b>

@@ -210,7 +210,8 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 84: os cartões dos preparadores sobre o elenco (`staff_reports`), na aba Relatórios.
 /// 85: a folha a mais dada no editor (`board.wage_extra`), sem sair dos fundos.
 /// 86: os jogos seguidos fora da melhor posição (`player_state.offbest`), insatisfação.
-pub const SAVE_VERSION: i32 = 86;
+/// 87: as competições das sub-21 (459–461), 4.0 item 29.
+pub const SAVE_VERSION: i32 = 87;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -966,6 +967,7 @@ impl Game {
             tx.execute_batch(news_archive::NEWS_ARCHIVE_SCHEMA)?;
             tx.execute_batch(blocked_move::BLOCKED_SCHEMA)?;
             tx.execute_batch(squad_moods::OFFBEST_SCHEMA)?;
+            tx.execute_batch(internationals::U21_SCHEMA)?;
             // O saldo do 1.º dia: o do banco escalado, até uma parte das receitas
             let banks: Vec<(i32, i64, i32, Option<i32>)> = tx
                 .prepare("SELECT id, cash, COALESCE(reputation, 0), division_id FROM clubs WHERE cash > 0")?
@@ -1662,6 +1664,12 @@ impl Game {
             world.conn.execute_batch(squad_moods::OFFBEST_SCHEMA)?;
             world.conn.execute("UPDATE game SET version = 86", [])?;
             version = 86;
+        }
+        // Save 87: as competições das sub-21
+        if version == 86 {
+            world.conn.execute_batch(internationals::U21_SCHEMA)?;
+            world.conn.execute("UPDATE game SET version = 87", [])?;
+            version = 87;
         }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(

@@ -286,8 +286,8 @@ impl Game {
                 None => Vec::new(),
             };
             let slots = n.count.saturating_sub(self.hosts_in(&hosts, Some(n.continent))?);
-            let ids: Vec<i32> = self
-                .senior_teams(n.continent)?
+            let teams = if n.under21 { self.u21_teams(n.continent)? } else { self.senior_teams(n.continent)? };
+            let ids: Vec<i32> = teams
                 .into_iter()
                 .filter(|(id, nation)| !n.exclude.contains(nation) && !skip.contains(id) && !out.contains(id))
                 .take(slots)

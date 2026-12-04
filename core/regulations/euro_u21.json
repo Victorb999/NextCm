@@ -1,0 +1,64 @@
+{
+  "competition": 460,
+  "name": "Eurocopa Sub-21",
+  "order": 22,
+  "season": "international",
+  "cycle": {
+    "every": 2,
+    "from": 2025
+  },
+  "stages": [
+    {
+      "kind": "groups",
+      "name": "Fase de grupos",
+      "legs": 1,
+      "group_size": 4,
+      "draw": "pots",
+      "entrants": {
+        "qualified": [
+          {
+            "competition": 459,
+            "group_top": 1,
+            "best_place": {
+              "place": 2,
+              "count": 4
+            }
+          }
+        ]
+      },
+      "dates": "w24 m25 w25",
+      "neutral": true
+    },
+    {
+      "kind": "knockout",
+      "name": "Fase final",
+      "pairing": "bracket",
+      "entrants": {
+        "previous": {
+          "group_top": 2
+        }
+      },
+      "rounds": [
+        {
+          "name": "Quartas de final",
+          "legs": 1,
+          "dates": "w26",
+          "neutral": true
+        },
+        {
+          "name": "Semifinais",
+          "legs": 1,
+          "dates": "m27",
+          "neutral": true
+        },
+        {
+          "name": "Final",
+          "legs": 1,
+          "dates": "w27",
+          "neutral": true
+        }
+      ]
+    }
+  ],
+  "draw": "m15"
+}

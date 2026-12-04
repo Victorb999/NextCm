@@ -138,6 +138,7 @@ impl Game {
         p.can_contract = p.player.is_some() && !p.ghost && p.retired.is_none() && !self.sacked() && self.contract_party(p.id).is_ok();
         p.squad_move = self.squad_move(p.id)?.map(|(key, label)| crate::person::SquadMove { key: key.into(), label: label.into() });
         p.scout_card = self.scout_card(p.id)?;
+        (p.u21_apps, p.u21_goals) = self.u21_record(p.id)?;
         p.staff_reports = self.staff_reports_on(p.id)?;
         p.report_on = self.world.conn.query_row("SELECT ready_on FROM scouting WHERE person_id = ?", [p.id], |r| r.get(0)).optional()?;
         if let Some(pl) = &mut p.player {

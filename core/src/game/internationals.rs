@@ -48,6 +48,22 @@ ALTER TABLE intl_apps ADD COLUMN cards INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX intl_apps_fixture ON intl_apps (fixture);
 ";
 
+/// As competições das sub-21 (save 87, 4.0 item 29): criadas no save, como os amigáveis.
+pub(super) const U21_SCHEMA: &str = "
+INSERT OR IGNORE INTO competitions (id, kind, name, short_name, abbreviation, continent_id, nation_id, reputation) VALUES
+    (459, 'national', 'Eliminatórias da Eurocopa Sub-21', 'Elim. Euro Sub-21', 'EQ21', 2, NULL, 8),
+    (460, 'national', 'Eurocopa Sub-21', 'Euro Sub-21', 'EU21', 2, NULL, 10),
+    (461, 'national', 'Sul-Americano Sub-21', 'Sul-Americano Sub-21', 'SA21', 5, NULL, 9);
+";
+
+/// `c` é a sub-21: a nação tem outra selecção acima pela reputação (a principal).
+const IS_U21: &str = "EXISTS (SELECT 1 FROM clubs o WHERE o.nation_id = c.nation_id AND o.is_national_team = 1 AND o.id <> c.id
+    AND (COALESCE(o.reputation, 0) > COALESCE(c.reputation, 0) OR (COALESCE(o.reputation, 0) = COALESCE(c.reputation, 0) AND o.id < c.id)))";
+/// O ciclo das sub-21 (o das Eliminatórias da Eurocopa Sub-21): vale o ano de nascimento do começo.
+const U21_CYCLE: (i32, i32) = (2025, 2);
+/// Só as sub-21 mais fortes marcam amigáveis.
+const U21_FRIENDLY_TEAMS: usize = 60;
+
 /// As datas FIFA de uma época internacional (sábado e quarta), onde cabem os amigáveis.
 const WINDOWS: [&str; 5] = ["w36 m37", "w41 m42", "w46 m47", "w12 m13", "w23 m24"];
 /// Só as selecções mais fortes marcam amigáveis.
@@ -136,6 +152,48 @@ impl Game {
             .optional()?)
     }
 
+    /// As sub-21 de um continente com jogadores que cheguem (nascidos a partir do corte do
+    /// ciclo), da mais forte para a mais fraca, com o nome da nação.
+    pub(super) fn u21_teams(&self, continent: i32) -> Result<Vec<(i32, String)>> {
+        Ok(self
+            .world
+            .conn
+            .prepare_cached(&format!(
+                "SELECT c.id, n.name FROM clubs c JOIN nations n ON n.id = c.nation_id
+                 WHERE c.is_national_team = 1 AND n.continent_id = ?1 AND {IS_U21}
+                   AND (SELECT COUNT(*) FROM people p WHERE p.nation_id = c.nation_id AND p.is_player = 1 AND p.club_id IS NOT NULL
+                                                     AND p.birth_date >= ?3) >= ?2
+                 ORDER BY c.reputation DESC, c.id"
+            ))?
+            .query_map(params![continent, MIN_PLAYERS, self.u21_born_from()], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(super) fn is_u21(&self, team: i32) -> bool {
+        self.world
+            .conn
+            .prepare_cached(&format!("SELECT {IS_U21} FROM clubs c WHERE c.id = ? AND c.is_national_team = 1"))
+            .and_then(|mut s| s.query_row([team], |r| r.get::<_, bool>(0)).optional())
+            .ok()
+            .flatten()
+            .unwrap_or(false)
+    }
+
+    /// Como a UEFA: entra na sub-21 quem nasceu a partir de 1/1 do ano em que o ciclo começa
+    /// menos 21 (ciclo 2025–26: nascidos em 2004 ou depois), até ao fim do ciclo.
+    fn u21_born_from(&self) -> String {
+        let year = regulation::season_of(ANY_NATIONAL, &self.date);
+        let start = year - (year - U21_CYCLE.0).rem_euclid(U21_CYCLE.1);
+        format!("{}-01-01", start - 21)
+    }
+
+    /// Os jogos e gols de um jogador pelas sub-21, para o perfil.
+    pub(super) fn u21_record(&self, person: i32) -> Result<(i32, i32)> {
+        Ok(self.world.conn.prepare_cached(&format!(
+            "SELECT COUNT(*), COALESCE(SUM(i.goals), 0) FROM intl_apps i JOIN clubs c ON c.id = i.team WHERE i.person_id = ? AND {IS_U21}"
+        ))?.query_row([person], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
+
     pub(super) fn is_national_team(&self, club: i32) -> bool {
         self.world
             .conn
@@ -209,53 +267,57 @@ impl Game {
     /// cada uma com uma das seis seguintes pela reputação (de preferência do mesmo continente),
     /// sem repetir o adversário na mesma janela. Sorteados com a seed, a época e a janela.
     fn schedule_friendlies(&mut self, year: i32) -> Result<()> {
-        let mut teams: Vec<(i32, i32, i32)> = Vec::new();
-        for continent in 0..6 {
-            for (id, _) in self.senior_teams(continent)? {
-                let rep: i32 = self
-                    .world
-                    .conn
-                    .prepare_cached("SELECT COALESCE(reputation, 0) FROM clubs WHERE id = ?")?
-                    .query_row([id], |r| r.get(0))?;
-                teams.push((id, rep, continent));
-            }
-        }
-        teams.sort_by_key(|t| (std::cmp::Reverse(t.1), t.0));
-        teams.truncate(FRIENDLY_TEAMS);
         let official = self.official_days();
         let mut id = self.next_match_id();
-        for (w, spec) in WINDOWS.iter().enumerate() {
-            let mut rng = self.comp_rng(FRIENDLY, year, w as u64 + 1);
-            let mut met: HashSet<(i32, i32)> = HashSet::new();
-            for (k, day) in regulation::dates_in(year, spec, SeasonKind::International).into_iter().enumerate() {
-                let Some(d) = date::parse(&day) else { continue };
-                let mut open: Vec<(i32, i32, i32)> = teams
-                    .iter()
-                    .copied()
-                    .filter(|t| official.get(&t.0).is_none_or(|days| days.iter().all(|x| (x - d).abs() > 1)))
-                    .collect();
-                while open.len() >= 2 {
-                    let a = open.remove(0);
-                    let near: Vec<usize> =
-                        (0..open.len().min(6)).filter(|&i| !met.contains(&(a.0.min(open[i].0), a.0.max(open[i].0)))).collect();
-                    let same: Vec<usize> = near.iter().copied().filter(|&i| open[i].2 == a.2).collect();
-                    let pool = if same.is_empty() { &near } else { &same };
-                    if pool.is_empty() {
-                        continue;
+        // As principais e depois as sub-21, que jogam entre si (com outro sorteio)
+        for (u21, keep, salt) in [(false, FRIENDLY_TEAMS, 1), (true, U21_FRIENDLY_TEAMS, 11)] {
+            let mut teams: Vec<(i32, i32, i32)> = Vec::new();
+            for continent in 0..6 {
+                let list = if u21 { self.u21_teams(continent)? } else { self.senior_teams(continent)? };
+                for (id, _) in list {
+                    let rep: i32 = self
+                        .world
+                        .conn
+                        .prepare_cached("SELECT COALESCE(reputation, 0) FROM clubs WHERE id = ?")?
+                        .query_row([id], |r| r.get(0))?;
+                    teams.push((id, rep, continent));
+                }
+            }
+            teams.sort_by_key(|t| (std::cmp::Reverse(t.1), t.0));
+            teams.truncate(keep);
+            for (w, spec) in WINDOWS.iter().enumerate() {
+                let mut rng = self.comp_rng(FRIENDLY, year, w as u64 + salt);
+                let mut met: HashSet<(i32, i32)> = HashSet::new();
+                for (k, day) in regulation::dates_in(year, spec, SeasonKind::International).into_iter().enumerate() {
+                    let Some(d) = date::parse(&day) else { continue };
+                    let mut open: Vec<(i32, i32, i32)> = teams
+                        .iter()
+                        .copied()
+                        .filter(|t| official.get(&t.0).is_none_or(|days| days.iter().all(|x| (x - d).abs() > 1)))
+                        .collect();
+                    while open.len() >= 2 {
+                        let a = open.remove(0);
+                        let near: Vec<usize> =
+                            (0..open.len().min(6)).filter(|&i| !met.contains(&(a.0.min(open[i].0), a.0.max(open[i].0)))).collect();
+                        let same: Vec<usize> = near.iter().copied().filter(|&i| open[i].2 == a.2).collect();
+                        let pool = if same.is_empty() { &near } else { &same };
+                        if pool.is_empty() {
+                            continue;
+                        }
+                        let b = open.remove(pool[(rng.next_u64() % pool.len() as u64) as usize]);
+                        met.insert((a.0.min(b.0), a.0.max(b.0)));
+                        let (home_id, away_id) = if rng.next_u64().is_multiple_of(2) { (a.0, b.0) } else { (b.0, a.0) };
+                        self.matches.push(Match {
+                            id,
+                            competition_id: FRIENDLY,
+                            round: (2 * w + k + 1) as i32,
+                            date: day.clone(),
+                            home_id,
+                            away_id,
+                            ..Default::default()
+                        });
+                        id += 1;
                     }
-                    let b = open.remove(pool[(rng.next_u64() % pool.len() as u64) as usize]);
-                    met.insert((a.0.min(b.0), a.0.max(b.0)));
-                    let (home_id, away_id) = if rng.next_u64().is_multiple_of(2) { (a.0, b.0) } else { (b.0, a.0) };
-                    self.matches.push(Match {
-                        id,
-                        competition_id: FRIENDLY,
-                        round: (2 * w + k + 1) as i32,
-                        date: day.clone(),
-                        home_id,
-                        away_id,
-                        ..Default::default()
-                    });
-                    id += 1;
                 }
             }
         }
@@ -391,7 +453,8 @@ impl Game {
             .collect::<rusqlite::Result<_>>()?;
         let mut teams: Vec<(i32, String)> =
             fixtures.keys().filter(|t| !busy.contains(t)).filter_map(|&t| next_of(t).map(|d| (t, d))).collect();
-        teams.sort();
+        // As principais convocam primeiro: quem vai a ela não vai à sub-21
+        teams.sort_by_key(|(t, d)| (self.is_u21(*t), *t, d.clone()));
         let mut ours: Vec<(i32, i32, String)> = Vec::new();
         for (team, first) in teams {
             let leaves = date::add_days(&first, -LEAVE_BEFORE).unwrap_or_else(|| first.clone());
@@ -503,6 +566,8 @@ impl Game {
     /// selecção e os de enchimento.
     pub(super) fn choose_call_up(&self, team: i32, first: &str) -> Result<Vec<i32>> {
         let banned: HashSet<i32> = self.banned_players().into_iter().collect();
+        // Na sub-21: só os da idade do ciclo, sem os convocados de agora e os da última convocatória da principal
+        let born_from = self.is_u21(team).then(|| self.u21_born_from());
         let rows: Vec<(i32, [i32; 8])> = self
             .world
             .conn
@@ -512,9 +577,11 @@ impl Game {
                  FROM people p JOIN players pl ON pl.person_id = p.id
                  WHERE p.nation_id = (SELECT nation_id FROM clubs WHERE id = ?1) AND p.is_player = 1 AND p.club_id IS NOT NULL
                    AND p.id NOT IN (SELECT person_id FROM ghosts) AND p.id NOT IN (SELECT person_id FROM retired)
+                   AND (?2 IS NULL OR (p.birth_date >= ?2 AND p.id NOT IN (SELECT person_id FROM call_ups WHERE team_id <> ?1)
+                        AND COALESCE(p.national_team_id, 0) NOT IN (SELECT id FROM clubs WHERE nation_id = p.nation_id AND is_national_team = 1 AND id <> ?1)))
                  ORDER BY pl.current_ability DESC, p.id LIMIT 120",
             )?
-            .query_map([team], |r| {
+            .query_map(params![team, born_from], |r| {
                 let mut pos = [0; 8];
                 for (i, p) in pos.iter_mut().enumerate() {
                     *p = r.get::<_, Option<i32>>(1 + i)?.unwrap_or(1);
@@ -550,8 +617,9 @@ impl Game {
         let fixture = live.fixture.id;
         let score = format!("{} {h}-{a} {}", self.club(live.fixture.home.id).short_name, self.club(live.fixture.away.id).short_name);
         let context = if comp == FRIENDLY { "num amistoso".to_string() } else { format!("em jogo {}", self.of_competition(comp)) };
+        let u21 = [self.is_u21(live.fixture.home.id), self.is_u21(live.fixture.away.id)];
         let mom = (0..2).flat_map(|s| live.player_lines(s)).max_by(|x, y| x.rating.total_cmp(&y.rating)).map(|l| l.id);
-        for side in 0..2 {
+        for (side, &u21) in u21.iter().enumerate() {
             let result = if side == 0 { h.cmp(&a) as i32 } else { a.cmp(&h) as i32 };
             // Os castigados cumprem o jogo (o estado do clube não os vê como da selecção)
             let lines = live.player_lines(side);
@@ -568,10 +636,16 @@ impl Game {
             }
             for line in lines {
                 let ours = !unemployed && self.player_club(line.id)? == Some(self.club_id);
-                let caps_before: i32 =
-                    self.world
-                        .conn
-                        .query_row("SELECT COALESCE(international_apps, 0) FROM people WHERE id = ?", [line.id], |r| r.get(0))?;
+                // Os jogos da sub-21 contam à parte (em `intl_apps`), não como internacionalizações
+                let caps_before: i32 = if u21 {
+                    self.world.conn.query_row(
+                        "SELECT COUNT(*) FROM intl_apps WHERE person_id = ? AND team = ?",
+                        params![line.id, team],
+                        |r| r.get(0),
+                    )?
+                } else {
+                    self.world.conn.query_row("SELECT COALESCE(international_apps, 0) FROM people WHERE id = ?", [line.id], |r| r.get(0))?
+                };
                 // Para o Historial e a ficha da partida: o jogo pela selecção, com o clube de agora
                 self.world.conn.execute(
                     "INSERT INTO intl_apps (person_id, date, club, team, competition, goals, assists, rating,
@@ -598,11 +672,13 @@ impl Game {
                 if ours {
                     self.our_international(&line, caps_before == 0, &score, &context, played, fresh, next_id)?;
                 }
-                self.world.conn.execute(
-                    "UPDATE people SET international_apps = COALESCE(international_apps, 0) + 1,
-                                       international_goals = COALESCE(international_goals, 0) + ? WHERE id = ?",
-                    params![line.goals, line.id],
-                )?;
+                if !u21 {
+                    self.world.conn.execute(
+                        "UPDATE people SET international_apps = COALESCE(international_apps, 0) + 1,
+                                           international_goals = COALESCE(international_goals, 0) + ? WHERE id = ?",
+                        params![line.goals, line.id],
+                    )?;
+                }
                 if let Some(t) = self.squads.traits.get(&line.id).copied() {
                     let s = self.squads.states.entry(line.id).or_default();
                     s.morale = (s.morale + personality::morale_swing(result, t.temperament)).clamp(1, 20);
@@ -720,6 +796,12 @@ mod tests {
         assert_eq!(g.fixtures(WCQ_EUROPE).len(), 12 * 12);
         assert!(g.fixtures(448).is_empty());
         assert!(g.fixtures(455).is_empty(), "a Liga das Nações é nas outras temporadas");
+        // As sub-21: as eliminatórias da Euro (48 em 12 grupos) e o Sul-Americano (10, turno único)
+        assert_eq!(g.fixtures(459).len(), 12 * 12);
+        assert_eq!(g.fixtures(461).len(), 45);
+        assert!(g.fixtures(460).is_empty(), "a Euro Sub-21 sorteia-se em abril");
+        let italy_u21 = count(&g, "SELECT id FROM clubs WHERE name = 'Itália Sub-21'");
+        assert!(g.is_u21(italy_u21) && !g.is_u21(g.senior_team_of("Italy").unwrap().unwrap()));
 
         // A convocatória sai uma semana antes do 1º jogo (6/9) e os convocados saem a 3/9
         while g.date() < "2025-08-31" {
@@ -730,6 +812,17 @@ mod tests {
         assert!(g.away_internationals().is_empty(), "ainda no clube");
         assert!(g.news.iter().any(|n| n.title.contains("convoca") || n.title.starts_with("Convocações")));
         let teams = count(&g, "SELECT COUNT(DISTINCT team_id) FROM call_ups");
+        // Sub-21: nascidos em 2004 ou depois, sem ninguém da principal
+        let u21_called = format!("SELECT COUNT(*) FROM call_ups k JOIN clubs c ON c.id = k.team_id WHERE {IS_U21}");
+        assert!(count(&g, &u21_called) > 40 * 18, "{} convocados nas sub-21", count(&g, &u21_called));
+        assert_eq!(count(&g, &format!("{u21_called} AND (SELECT birth_date FROM people WHERE id = k.person_id) < '2004-01-01'")), 0);
+        g.world
+            .conn
+            .execute_batch(&format!(
+                "CREATE TEMP TABLE u21_before AS SELECT p.id, COALESCE(p.international_apps, 0) caps
+                 FROM call_ups k JOIN clubs c ON c.id = k.team_id JOIN people p ON p.id = k.person_id WHERE {IS_U21}"
+            ))
+            .unwrap();
         let some_team = count(&g, "SELECT team_id FROM call_ups GROUP BY team_id HAVING COUNT(*) >= 18 ORDER BY team_id LIMIT 1");
         assert!(teams > 100, "{teams} seleções convocadas");
         assert!(count(&g, "SELECT MAX(n) FROM (SELECT COUNT(*) n FROM call_ups GROUP BY team_id)") <= 23);
@@ -749,7 +842,8 @@ mod tests {
         let int: Vec<i32> = club.players.iter().filter(|p| p.info.as_deref() == Some("Int")).map(|p| p.id).collect();
         assert!(!int.is_empty() && int.iter().all(|id| away.contains(id)));
         let state = g.club_state(BAYERN, Some(16));
-        assert!(int.iter().all(|id| state.get(id).is_some_and(|a| !a.can_play())));
+        // (os emprestados e os das reservas, que a sub-21 também chama, não estão no plantel)
+        assert!(int.iter().any(|id| state.contains_key(id)) && int.iter().all(|id| state.get(id).is_none_or(|a| !a.can_play())));
         let t = g.world.auto_tactics(BAYERN, Some(&state), Default::default()).unwrap();
         assert!(t.starters.iter().filter_map(|s| s.player.as_ref()).all(|p| !int.contains(&p.id)));
 
@@ -759,6 +853,17 @@ mod tests {
         }
         let played = g.fixtures(WCQ_EUROPE).iter().filter(|f| f.home_goals.is_some()).count();
         assert_eq!(played, 2 * 24);
+        assert_eq!(g.fixtures(459).iter().filter(|f| f.home_goals.is_some()).count(), 2 * 24);
+        // Os jogos da sub-21 não são internacionalizações; contam à parte no perfil
+        let changed = format!(
+            "SELECT COUNT(*) FROM u21_before b JOIN people p ON p.id = b.id WHERE COALESCE(p.international_apps, 0) <> b.caps
+               AND b.id NOT IN (SELECT i.person_id FROM intl_apps i JOIN clubs c ON c.id = i.team WHERE NOT {IS_U21})"
+        );
+        assert_eq!(count(&g, &changed), 0);
+        let kid = count(&g, &format!("SELECT i.person_id FROM intl_apps i JOIN clubs c ON c.id = i.team WHERE {IS_U21} LIMIT 1"));
+        let mut kid = g.world.get_person(kid).unwrap();
+        g.mask_profile(&mut kid).unwrap();
+        assert!(kid.u21_apps >= 1);
         // Amigáveis para quem não joga as eliminatórias (os anfitriões do Mundial), um por data
         let friendlies: Vec<_> = g.fixtures(FRIENDLY).into_iter().filter(|f| f.date.as_str() <= "2025-09-11").collect();
         assert!(friendlies.len() >= 2 && friendlies.iter().all(|f| f.home_goals.is_some()));
@@ -836,6 +941,14 @@ mod tests {
         assert_eq!(stages[1].rounds.len(), 5, "dos dezesseis-avos à final");
         assert!(count(&g, "SELECT COUNT(*) FROM player_honours WHERE competition = 448 AND kind = 'winner'") >= 18);
         assert_eq!(count(&g, "SELECT COUNT(*) FROM call_ups"), 0);
+        // As sub-21: a Euro com os 16 apurados até à final e o campeão do Sul-Americano
+        let euro_u21 = g.fixtures(460);
+        assert_eq!(euro_u21.len(), 24 + 4 + 2 + 1);
+        assert!(euro_u21.iter().all(|f| f.home_goals.is_some()));
+        for comp in [460, 461] {
+            let champion = count(&g, &format!("SELECT winner_id FROM competition_history WHERE competition_id = {comp} AND year = 2026"));
+            assert!(g.is_u21(champion), "{comp}: {}", g.club(champion).name);
+        }
         for st in &stages {
             println!("{}", st.name);
         }

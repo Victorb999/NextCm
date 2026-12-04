@@ -1,4 +1,4 @@
-//! Regulamentos das competições vivas (marco 3.6): fases, participantes, datas e subidas e
+﻿//! Regulamentos das competições vivas (marco 3.6): fases, participantes, datas e subidas e
 //! descidas, num arquivo JSON por competição em `core/regulations/` (embutidos no executável).
 //!
 //! Datas por semana ISO: `w14` é o fim de semana da semana 14 (sábado; numa jornada metade
@@ -135,6 +135,9 @@ pub struct NationsPick {
     /// Sem os anfitriões desta competição na mesma época (as eliminatórias de uma fase final).
     #[serde(default)]
     pub exclude_hosts: Option<i32>,
+    /// As sub-21 em vez das principais (4.0, item 29).
+    #[serde(default)]
+    pub under21: bool,
 }
 
 /// Os anfitriões de uma edição já decididos antes do jogo começar.
@@ -466,7 +469,7 @@ impl Regulation {
     }
 }
 
-const FILES: [&str; 88] = [
+const FILES: [&str; 91] = [
     include_str!("../regulations/serie_a.json"),
     include_str!("../regulations/serie_b.json"),
     include_str!("../regulations/serie_c.json"),
@@ -555,6 +558,9 @@ const FILES: [&str; 88] = [
     include_str!("../regulations/copa_verde.json"),
     include_str!("../regulations/trofeo_de_campeones.json"),
     include_str!("../regulations/intercontinental.json"),
+    include_str!("../regulations/euro_u21_qualifying.json"),
+    include_str!("../regulations/euro_u21.json"),
+    include_str!("../regulations/sudamericano_u21.json"),
 ];
 
 /// Uma faixa da classificação, como as linhas do CM: as vagas noutra competição (pela
