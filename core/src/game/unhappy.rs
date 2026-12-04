@@ -1007,14 +1007,17 @@ impl Game {
             .is_some())
     }
 
-    /// Pode ter folga: tem saudades de casa (ou faltou por isso) e não está já de folga.
+    /// Pode ter folga: tem saudades de casa ou problemas pessoais (ou faltou por isso) e não está
+    /// já de folga.
     pub fn can_give_leave(&self, person: i32) -> Result<bool> {
-        let homesick = self.unhappy_reasons(person)?.iter().any(|r| r == reason_text("homesick"));
+        let reasons = self.unhappy_reasons(person)?;
+        let troubled = reasons.iter().any(|r| r == reason_text("homesick") || r == reason_text("personal"));
         let away = self.absence(person)?;
-        Ok((homesick || away.as_ref().is_some_and(|a| a.0 == "awol")) && !away.is_some_and(|a| a.0 == "leave"))
+        Ok((troubled || away.as_ref().is_some_and(|a| a.0 == "awol")) && !away.is_some_and(|a| a.0 == "leave"))
     }
 
-    /// "Dar Folga": duas semanas no seu país; as saudades passam e não voltam neste clube.
+    /// "Dar Folga": duas semanas fora; as saudades passam e não voltam neste clube, e os
+    /// problemas pessoais resolvem-se.
     pub fn give_leave(&mut self, person: i32) -> Result<String> {
         let mine: bool =
             self.world.conn.query_row("SELECT club_id = ? FROM people WHERE id = ?", params![self.club_id, person], |r| r.get(0))?;
@@ -1022,20 +1025,27 @@ impl Game {
             return Err(Error::Invalid("Só para os jogadores do seu elenco.".into()));
         }
         if !self.can_give_leave(person)? {
-            return Err(Error::Invalid("Só é possível dar folga a quem está com saudade de casa.".into()));
+            return Err(Error::Invalid("Só é possível dar folga a quem está com saudade de casa ou com problemas pessoais.".into()));
         }
+        let personal = self.unhappy_reasons(person)?.iter().any(|r| r == reason_text("personal"));
         let until = date::add_days(&self.date, LEAVE_DAYS).unwrap_or_default();
         self.world.conn.execute(
             "INSERT OR REPLACE INTO absences (person_id, kind, since, until) VALUES (?, 'leave', ?, ?)",
             params![person, self.date, until],
         )?;
         self.remove_unhappy(person, "homesick")?;
+        self.remove_unhappy(person, "personal")?;
         self.change_morale(person, LEAVE_MORALE);
         self.clean_selection()?;
         self.refresh_live()?;
         self.unsaved = true;
         let name = self.person_name(person)?;
-        Ok(format!("{name} vai passar duas semanas no seu país. Volta em {}.", super::cm_date(&until)))
+        let back = super::cm_date(&until);
+        Ok(if personal {
+            format!("{name} vai tirar duas semanas para resolver os problemas pessoais. Volta em {back}.")
+        } else {
+            format!("{name} vai passar duas semanas no seu país. Volta em {back}.")
+        })
     }
 
     /// O treinador recusa (ou não responde a) um pedido para sair.
@@ -1289,6 +1299,14 @@ mod tests {
         monday(&mut g, &back);
         assert!(g.absence(foreign).unwrap().is_none());
         assert!(!g.unhappy_reasons(foreign).unwrap().contains(&reason_text("homesick").to_string()));
+
+        // Problemas pessoais: a folga também resolve
+        let troubled = squad.iter().map(|p| p.id).find(|&id| id != foreign && g.absence(id).unwrap().is_none()).unwrap();
+        assert!(!g.can_give_leave(troubled).unwrap());
+        g.add_unhappy(troubled, "personal").unwrap();
+        assert!(g.can_give_leave(troubled).unwrap());
+        assert!(g.give_leave(troubled).unwrap().contains("problemas pessoais"));
+        assert!(!g.unhappy_reasons(troubled).unwrap().contains(&reason_text("personal").to_string()));
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }
