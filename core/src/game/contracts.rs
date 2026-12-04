@@ -254,6 +254,16 @@ impl Game {
     /// Recusa a função oferecida? Dois degraus abaixo da que espera (o titular a quem oferecem
     /// "apoio") só com um clube bem maior (a Ambição pesa) ou um salário 50% acima do que ganha.
     pub(super) fn role_refusal(&self, person: i32, f: &Facts, role: usize, party: &Party, wage: i64, name: &str) -> Result<Option<String>> {
+        // Queixa-se do papel: só renova com uma função de titular (importante ou indispensável)
+        if matches!(party, Party::Renewal)
+            && super::squad_moods::lesser_role(SQUAD_ROLES[role].0)
+            && self.unhappy_reasons(person)?.iter().any(|r| r == super::unhappy::reason_text("role"))
+        {
+            return Ok(Some(format!(
+                "{name} não aceita a função proposta ({}): acha que merece um papel mais importante no time.",
+                role_label(role)
+            )));
+        }
         let expected = self.expected_role(person, f)?;
         let steps = SQUAD_ROLES[role].2 - SQUAD_ROLES[expected].2;
         let gain = match (party, f.club) {
@@ -624,6 +634,10 @@ impl Game {
         self.spend_budget(fee + t.bonus)?;
         self.world.conn.execute("DELETE FROM talks WHERE person_id = ?", [o.person])?;
         self.world.conn.execute("INSERT OR REPLACE INTO squad_roles (person_id, role) VALUES (?, ?)", params![o.person, t.role])?;
+        // Com função de titular, a queixa do papel acaba já (como no Definir Função)
+        if !super::squad_moods::lesser_role(&t.role) {
+            self.remove_unhappy(o.person, "role")?;
+        }
         if !matches!(party, Party::Precontract) {
             self.sign_extras(o.person)?;
             self.world.conn.execute("DELETE FROM contract_talks WHERE person_id = ?", [o.person])?;

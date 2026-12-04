@@ -3781,6 +3781,14 @@ Palmeiras fez uma nova proposta."
         assert!(g.role_refusal(star, &f, backup, &Party::Renewal, f.wage * 16 / 10, "X").unwrap().is_none());
         let key = SQUAD_ROLES.iter().position(|r| r.0 == "key").unwrap();
         assert!(g.role_refusal(star, &f, key, &Party::Renewal, f.wage, "X").unwrap().is_none());
+        // Queixa-se do papel: nem com o salário a mais renova sem função de titular
+        g.add_unhappy(star, "role").unwrap();
+        let rotation = SQUAD_ROLES.iter().position(|r| r.0 == "rotation").unwrap();
+        let err = g.role_refusal(star, &f, rotation, &Party::Renewal, f.wage * 16 / 10, "X").unwrap();
+        assert!(err.is_some_and(|e| e.contains("papel mais importante")));
+        let important = SQUAD_ROLES.iter().position(|r| r.0 == "important").unwrap();
+        assert!(g.role_refusal(star, &f, important, &Party::Renewal, f.wage, "X").unwrap().is_none());
+        g.remove_unhappy(star, "role").unwrap();
 
         // O contrato flexível (item 22): 20% a menos de salário, compensados no prémio, passa;
         // 30% a menos não passa, por maior que seja o prémio
