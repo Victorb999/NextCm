@@ -46,6 +46,10 @@ pub(super) const COOLDOWN_DAYS: i32 = 30;
 const LISTED_BID: f64 = 0.35;
 const LOAN_BID: f64 = 0.3;
 const UNLISTED_BID: f64 = 0.12;
+/// Num dia de mercado (segunda ou quinta), o pré-contrato de um clube da IA com um jogador do
+/// treinador nos últimos 6 meses de contrato, vezes a vontade dele de não renovar (1 − a chance de
+/// ficar do `personality::renewal_stay_chance`): ~4% para o médio, perto de 0 para o leal antigo.
+const PRECONTRACT_BID: f64 = 0.15;
 /// Dias depois de chegar ao clube do treinador sem propostas da IA (uma janela inteira).
 const NEW_ARRIVAL_DAYS: i32 = 120;
 /// Oferecer a Clubes: até quantos clubes respondem e em quantos dias chegam as respostas.
@@ -2016,12 +2020,15 @@ Confirme até {}.",
         let deal = self.open_offer(person)?.filter(|o| o.buyer == self.club_id && o.status == "agreed");
         let days_left = f.expires.as_deref().and_then(date::parse).zip(date::parse(&self.date)).map_or(i64::MAX, |(e, t)| (e - t) as i64);
         let party = if mine {
+            if let Some((to, _)) = self.ai_agreement(person)? {
+                return Err(Error::Invalid(format!("{name} já assinou um pré-contrato com o {}.", self.club(to).short_name)));
+            }
             Party::Renewal
         } else if let Some(d) = deal {
             if d.seller.is_some() { Party::Transfer(d) } else { Party::Free(Some(d)) }
         } else if f.is_free() {
             Party::Free(None)
-        } else if loan.is_none() && days_left <= super::contracts::PRECONTRACT_DAYS {
+        } else if days_left <= super::contracts::PRECONTRACT_DAYS {
             Party::Precontract
         } else {
             return Err(Error::Invalid("Primeiro o clube dele precisa aceitar uma proposta.".into()));
@@ -2376,11 +2383,12 @@ Confirme até {}.",
                 self.window_closing_news(&in_week, fresh, next_id)?;
             }
         }
-        // Aviso dos contratos a acabar, dois meses antes de cada fim de contratos
-        match &today[5..] {
-            "05-01" => self.contract_warning(&format!("{}-06-30", &today[0..4]), fresh, next_id)?,
-            "11-01" => self.contract_warning(&format!("{}-12-31", &today[0..4]), fresh, next_id)?,
-            _ => {}
+        // Aviso dos contratos a acabar daqui a 6, 3 e 1 mês; os clubes da IA tentam o pré-contrato
+        if !self.sacked() {
+            self.contract_warning(fresh, next_id)?;
+            if matches!(date::weekday(&today), Some(1 | 4)) {
+                self.ai_precontracts(fresh, next_id)?;
+            }
         }
         Ok(())
     }
@@ -2658,7 +2666,7 @@ Confirme até {}.",
                 "SELECT p.id, COALESCE(pl.current_ability, 1), t.transfer, t.loan, t.asking
                  FROM people p JOIN players pl ON pl.person_id = p.id LEFT JOIN transfer_list t ON t.person_id = p.id
                  WHERE p.club_id = ? AND p.is_player = 1 AND p.id NOT IN (SELECT person_id FROM loans)
-                   AND p.id NOT IN (SELECT person_id FROM ghosts)
+                   AND p.id NOT IN (SELECT person_id FROM ghosts) AND p.id NOT IN (SELECT person_id FROM ai_agreements)
                    AND (p.club_joined IS NULL OR p.club_joined <= ? OR t.person_id IS NOT NULL) ORDER BY p.id",
             )?
             .query_map(params![self.club_id, settled], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
@@ -2666,7 +2674,7 @@ Confirme até {}.",
         if mine.is_empty() {
             return Ok(());
         }
-        let buyers = self.bid_clubs()?;
+        let buyers = self.bid_clubs(true)?;
         let my_rep = self.club_pull(self.club_id)?;
         let mut rng = self.season_rng(0xB1D5);
         // Um de fora da lista, de vez em quando
@@ -2714,6 +2722,72 @@ Confirme até {}.",
         Ok(())
     }
 
+    /// Os clubes da IA atrás dos jogadores do treinador nos últimos 6 meses de contrato (sem
+    /// janela, como no CM): um clube que o queira e para onde ele aceite ir assina-lhe um
+    /// pré-contrato, e ele sai a custo zero no dia a seguir ao fim do contrato (um `ai_agreements`
+    /// sem valor). Fica de fora quem está a negociar com o treinador.
+    pub(super) fn ai_precontracts(&mut self, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
+        let until = date::add_days(&self.date, super::contracts::PRECONTRACT_DAYS as i32).unwrap_or_default();
+        let mine: Vec<(i32, i32, String)> = self
+            .world
+            .conn
+            .prepare_cached(
+                "SELECT p.id, COALESCE(pl.current_ability, 1), p.contract_expires
+                 FROM people p JOIN players pl ON pl.person_id = p.id
+                 WHERE p.club_id = ?1 AND p.is_player = 1 AND p.contract_expires >= ?2 AND p.contract_expires <= ?3
+                   AND p.id NOT IN (SELECT person_id FROM loans) AND p.id NOT IN (SELECT person_id FROM ghosts)
+                   AND p.id NOT IN (SELECT person_id FROM ai_agreements) AND p.id NOT IN (SELECT person_id FROM contract_talks)
+                 ORDER BY p.id",
+            )?
+            .query_map(params![self.club_id, self.date, until], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        if mine.is_empty() {
+            return Ok(());
+        }
+        let buyers = self.bid_clubs(false)?;
+        let my_rep = self.club_pull(self.club_id)?;
+        let mut rng = self.season_rng(0x9EC0);
+        for (id, ca, ends) in mine {
+            if self.open_offer(id)?.is_some() {
+                continue;
+            }
+            let Some(f) = self.facts(id)? else { continue };
+            let mood = personality::RenewalMood {
+                loyalty: f.loyalty,
+                ambition: f.ambition,
+                seasons: f.joined.as_deref().filter(|j| j.len() >= 10).map_or(0, |j| age_on(Some(j), None, &self.date).max(0)),
+                morale: self.squads.states.get(&id).map(|s| s.morale),
+                unhappy: self.wants_out(id)?,
+                above_squad: 0,
+                age: f.age,
+            };
+            if uniform(&mut rng) >= PRECONTRACT_BID * (1.0 - personality::renewal_stay_chance(&mood)) {
+                continue;
+            }
+            let fits = self.willing_buyers(id, &f, fitting_buyers(&buyers, ca, false, 0, my_rep), false)?;
+            if fits.is_empty() {
+                continue;
+            }
+            let buyer = fits[(rng.next_u64() % fits.len() as u64) as usize];
+            let wage = wage_demand(f.value.max(f.ca as i64 * 20_000), f.wage, self.wage_wealth(buyer)?, f.age);
+            let years = contract_years(f.age, &mut rng);
+            let starts = date::add_days(&ends, 1).unwrap_or_default();
+            self.world.conn.execute(
+                "INSERT OR REPLACE INTO ai_agreements (person_id, from_club, to_club, fee, wage, years, complete_on) VALUES (?, ?, ?, 0, ?, ?, ?)",
+                params![id, self.club_id, buyer, wage, years, starts],
+            )?;
+            let name = self.person_name(id)?;
+            let club = self.club(buyer).short_name;
+            let body = format!(
+                "{name} assinou um pré-contrato com o {club}: sai a custo zero em {}, quando acabar o contrato com o clube.",
+                cm_date(&starts)
+            );
+            fresh.push(self.news_item(*next_id, "contract", format!("{name} assina com o {club}"), body));
+            *next_id += 1;
+        }
+        Ok(())
+    }
+
     /// A notícia de uma proposta da IA por um jogador do treinador.
     #[allow(clippy::too_many_arguments)]
     fn bid_news(
@@ -2752,7 +2826,7 @@ Confirme até {}.",
 
     /// Os clubes geridos com a janela aberta que podem fazer propostas: reputação, quanto podem
     /// gastar (metade do saldo e de um quinto das receitas) e o nível (média dos 11 melhores).
-    fn bid_clubs(&self) -> Result<Vec<Buyer>> {
+    fn bid_clubs(&self, window: bool) -> Result<Vec<Buyer>> {
         let md = self.date[5..].to_string();
         let clubs: Vec<(i32, i32, i64, Option<i32>)> = self
             .world
@@ -2782,7 +2856,7 @@ Confirme até {}.",
         for (id, rep, cash, division) in clubs {
             // O peso do clube para o jogador: a reputação e as continentais
             let rep = rep + bonus.get(&id).copied().unwrap_or(0);
-            if !window_open(self.club_kind(division), &md) {
+            if window && !window_open(self.club_kind(division), &md) {
                 continue;
             }
             let level = levels.get(&id).copied().unwrap_or(0.0);
@@ -2820,7 +2894,7 @@ Confirme até {}.",
         let ca: i32 =
             self.world.conn.query_row("SELECT COALESCE(current_ability, 1) FROM players WHERE person_id = ?", [person], |r| r.get(0))?;
         let my_rep = self.club_pull(self.club_id)?;
-        let buyers = self.bid_clubs()?;
+        let buyers = self.bid_clubs(true)?;
         let mut fits = fitting_buyers(&buyers, ca, loan, fee, my_rep);
         if exclude_rivals {
             fits.retain(|c| !rivals.contains(&Some(*c)));
@@ -2911,26 +2985,48 @@ Confirme até {}.",
     }
 
     /// Mensagem com os contratos do plantel que acabam até `cutoff` (sem adjunto a renovar).
-    pub(super) fn contract_warning(&mut self, cutoff: &str, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
-        let names: Vec<String> = self
+    /// Aviso dos contratos a acabar daqui a 6, 3 e 1 mês: os do plantel (também os emprestados
+    /// a outros clubes) e os da Lista Preferencial. Quem já assinou um pré-contrato fica de fora.
+    pub(super) fn contract_warning(&mut self, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
+        type Row = (i32, String, String, Option<i32>, bool);
+        let rows: Vec<Row> = self
             .world
             .conn
             .prepare_cached(
-                "SELECT display_name FROM people WHERE club_id = ? AND is_player = 1 AND contract_expires IS NOT NULL
-                   AND contract_expires <= ? AND id NOT IN (SELECT person_id FROM loans)
-                   AND id NOT IN (SELECT person_id FROM ghosts) ORDER BY display_name",
+                "SELECT CASE ?2 WHEN date(p.contract_expires, '-6 months') THEN 6 WHEN date(p.contract_expires, '-3 months') THEN 3 ELSE 1 END,
+                        p.display_name, p.contract_expires, p.club_id,
+                        (p.club_id = ?1 AND p.id NOT IN (SELECT person_id FROM loans)) OR p.id IN (SELECT person_id FROM loans WHERE parent_id = ?1)
+                 FROM people p
+                 WHERE p.is_player = 1 AND p.contract_expires IS NOT NULL
+                   AND ?2 IN (date(p.contract_expires, '-6 months'), date(p.contract_expires, '-3 months'), date(p.contract_expires, '-1 months'))
+                   AND ((p.club_id = ?1 AND p.id NOT IN (SELECT person_id FROM loans))
+                        OR p.id IN (SELECT person_id FROM loans WHERE parent_id = ?1) OR p.id IN (SELECT person_id FROM shortlist))
+                   AND p.id NOT IN (SELECT person_id FROM ghosts) AND p.id NOT IN (SELECT person_id FROM ai_agreements)
+                   AND p.id NOT IN (SELECT person_id FROM offers WHERE kind = 'contract' AND status = 'signed')
+                 ORDER BY p.contract_expires, p.display_name",
             )?
-            .query_map(params![self.club_id, cutoff], |r| r.get(0))?
+            .query_map(params![self.club_id, self.date], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        if names.is_empty() {
+        if rows.is_empty() {
             return Ok(());
         }
-        let body = format!(
-            "Os contratos destes jogadores acabam em {}: {}.\n\nOfereça um contrato novo a eles no perfil (aba Transferência) ou eles saem de graça.",
-            cm_date(cutoff),
-            names.join(", ")
-        );
-        fresh.push(self.news_item(*next_id, "contract", "Contratos a acabar".into(), body));
+        let left = |m: i32| if m == 1 { "Falta 1 mês".to_string() } else { format!("Faltam {m} meses") };
+        let mut lines = Vec::new();
+        for &(m, ref name, ref ends, _, _) in rows.iter().filter(|r| r.4) {
+            let pre = if m == 6 { " A partir de hoje, outros clubes podem assinar um pré-contrato com ele." } else { "" };
+            lines.push(format!("{} para acabar o contrato de {name} ({}).{pre}", left(m), cm_date(ends)));
+        }
+        if !lines.is_empty() {
+            lines.push("Ofereça um contrato novo no perfil (aba Transferência) ou ele sai de graça.".into());
+        }
+        for &(_, ref name, ref ends, club, _) in rows.iter().filter(|r| !r.4) {
+            let at = club.map_or(String::new(), |c| format!(" com o {}", self.club(c).short_name));
+            lines.push(format!(
+                "{name}, da sua Lista Preferencial: o contrato{at} acaba em {}. Já dá para propor um pré-contrato.",
+                cm_date(ends)
+            ));
+        }
+        fresh.push(self.news_item(*next_id, "contract", "Contratos a acabar".into(), lines.join("\n\n")));
         *next_id += 1;
         Ok(())
     }

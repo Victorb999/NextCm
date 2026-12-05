@@ -977,7 +977,7 @@ impl Game {
 
     /// Assina os acordos da IA de hoje: o jogador muda-se se ainda está no clube que o vendeu
     /// (o treinador pode tê-lo comprado entretanto) e não se reformou.
-    fn complete_agreements(&mut self) -> Result<Vec<TransferItem>> {
+    pub(super) fn complete_agreements(&mut self) -> Result<Vec<TransferItem>> {
         type Row = (i32, i32, i32, i64, i64, i32);
         let due: Vec<Row> = self
             .world
@@ -999,8 +999,10 @@ impl Game {
                 continue;
             }
             let kind = self.kind_of(to)?;
-            self.execute_move(person, Some(from), Some(to), fee, wage, years, "transfer", kind)?;
-            out.push(self.transfer_item(person, Some(from), Some(to), fee, "transfer")?);
+            // Sem valor é um pré-contrato: sai livre no fim do contrato
+            let how = if fee == 0 { "free" } else { "transfer" };
+            self.execute_move(person, Some(from), Some(to), fee, wage, years, how, kind)?;
+            out.push(self.transfer_item(person, Some(from), Some(to), fee, how)?);
         }
         Ok(out)
     }

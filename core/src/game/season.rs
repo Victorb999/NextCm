@@ -500,8 +500,16 @@ impl Game {
         let mut rng = self.season_rng(0xC0DE);
         // A vontade do jogador sorteia-se à parte: os anos dos contratos continuam os mesmos
         let mut mood_rng = self.season_rng(0xC0DE_57A1);
-        // Quem assinou um pré-contrato com o treinador não renova: vai-se embora no fim do contrato
-        let precontracted = self.precontracted()?;
+        // Quem assinou um pré-contrato (com o treinador ou um clube da IA) não renova: vai-se
+        // embora no fim do contrato
+        let mut precontracted = self.precontracted()?;
+        precontracted.extend(
+            self.world
+                .conn
+                .prepare("SELECT person_id FROM ai_agreements")?
+                .query_map([], |r| r.get::<_, i32>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        );
         let unhappy: HashSet<i32> = self
             .world
             .conn
@@ -1342,11 +1350,12 @@ mod tests {
             .query_row("SELECT p.id FROM people p JOIN ghosts x ON x.person_id = p.id WHERE p.club_id = 7568 LIMIT 1", [], |r| r.get(0))
             .expect("as reservas têm jogadores de enchimento");
         let today = g.date.clone();
-        g.world.conn.execute("UPDATE people SET contract_expires = ? WHERE id = ?", params![today, ghost]).unwrap();
         let name = g.person_name(ghost).unwrap();
         // Não aparece nos contratos a acabar
+        g.world.conn.execute("UPDATE people SET contract_expires = date(?, '+3 months') WHERE id = ?", params![today, ghost]).unwrap();
         let (mut fresh, mut id) = (Vec::new(), 1);
-        g.contract_warning(&today, &mut fresh, &mut id).unwrap();
+        g.contract_warning(&mut fresh, &mut id).unwrap();
+        g.world.conn.execute("UPDATE people SET contract_expires = ? WHERE id = ?", params![today, ghost]).unwrap();
         assert!(fresh.iter().all(|n| !n.body.contains(&name)), "{:?}", fresh.iter().map(|n| &n.body).collect::<Vec<_>>());
         // No fim do contrato sai sem mensagem, e as reservas recebem outro se ficaram curtas
         g.contracts(&mut fresh, &mut id, &today, false).unwrap();
@@ -1366,6 +1375,75 @@ mod tests {
             )
             .unwrap();
         assert!(refill > 0, "as reservas voltam a ter enchimento");
+        drop(g);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn contract_warnings_and_precontracts() {
+        let Some(world) = World::locate(Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = temp_dir("pre-contratos");
+        let mut g = Game::create(&world, &dir, &new_game(7568), 3).unwrap();
+        let today = g.date.clone();
+        let squad: Vec<i32> = g
+            .world
+            .conn
+            .prepare("SELECT id FROM people WHERE club_id = 7568 AND is_player = 1 AND id NOT IN (SELECT person_id FROM loans) AND id NOT IN (SELECT person_id FROM ghosts) ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        // O aviso: falta 6 meses para um do plantel e 1 mês para um da Lista Preferencial
+        let other: i32 = g
+            .world
+            .conn
+            .query_row("SELECT id FROM people WHERE is_player = 1 AND club_id <> 7568 AND id NOT IN (SELECT person_id FROM loans) ORDER BY id LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        g.world.conn.execute("UPDATE people SET contract_expires = date(?, '+6 months') WHERE id = ?", params![today, squad[0]]).unwrap();
+        g.world.conn.execute("UPDATE people SET contract_expires = date(?, '+1 months') WHERE id = ?", params![today, other]).unwrap();
+        g.world.conn.execute("INSERT INTO shortlist (person_id, added) VALUES (?, ?)", params![other, today]).unwrap();
+        let (mut fresh, mut id) = (Vec::new(), 1);
+        g.contract_warning(&mut fresh, &mut id).unwrap();
+        let body = &fresh.iter().find(|n| n.title == "Contratos a acabar").expect("aviso").body;
+        assert!(body.contains(&format!("Faltam 6 meses para acabar o contrato de {}", g.person_name(squad[0]).unwrap())), "{body}");
+        assert!(body.contains(&format!("{}, da sua Lista Preferencial", g.person_name(other).unwrap())), "{body}");
+        // Pré-contratos da IA: todo o plantel nos últimos meses, pouco leal e sem anos no clube
+        let ends = crate::date::add_days(&today, 120).unwrap();
+        g.world
+            .conn
+            .execute(
+                "UPDATE people SET contract_expires = ?, loyalty = 1, club_joined = ? WHERE club_id = 7568 AND is_player = 1",
+                params![ends, today],
+            )
+            .unwrap();
+        for d in 0..60 {
+            g.date = crate::date::add_days(&today, d).unwrap();
+            g.ai_precontracts(&mut fresh, &mut id).unwrap();
+        }
+        let (gone, to): (i32, i32) = g
+            .world
+            .conn
+            .query_row(
+                "SELECT person_id, to_club FROM ai_agreements WHERE from_club = 7568 AND fee = 0 ORDER BY person_id LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("algum clube assinou um pré-contrato");
+        assert!(fresh.iter().any(|n| n.title.starts_with(&g.person_name(gone).unwrap()) && n.body.contains("pré-contrato")));
+        // Já não renova com o treinador e sai livre no dia a seguir ao fim do contrato
+        assert!(g.contract_party(gone).is_err());
+        g.date = crate::date::add_days(&ends, 1).unwrap();
+        g.complete_agreements().unwrap();
+        let club: Option<i32> = g.world.conn.query_row("SELECT club_id FROM people WHERE id = ?", [gone], |r| r.get(0)).unwrap();
+        assert_eq!(club, Some(to));
+        // Um emprestado ao clube do treinador, no fim do contrato com o dono: pré-contrato
+        g.date = today.clone();
+        let (lent, parent): (i32, i32) =
+            (other, g.world.conn.query_row("SELECT club_id FROM people WHERE id = ?", [other], |r| r.get(0)).unwrap());
+        g.world.conn.execute("UPDATE people SET club_id = 7568 WHERE id = ?", [lent]).unwrap();
+        g.world.conn.execute("INSERT INTO loans (person_id, parent_id, until) VALUES (?, ?, ?)", params![lent, parent, ends]).unwrap();
+        assert!(matches!(g.contract_party(lent).unwrap().2, super::super::deals::Party::Precontract));
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }
