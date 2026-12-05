@@ -1433,6 +1433,12 @@ mod tests {
         assert!(fresh.iter().any(|n| n.title.starts_with(&g.person_name(gone).unwrap()) && n.body.contains("pré-contrato")));
         // Já não renova com o treinador e sai livre no dia a seguir ao fim do contrato
         assert!(g.contract_party(gone).is_err());
+        // O perfil diz com quem assinou e o elenco mostra "Trn"
+        let v = g.transfer_view(gone).unwrap();
+        assert!(v.availability.starts_with("Pré-contrato com o") && !v.can_renew, "{}", v.availability);
+        let mut squad = g.world.get_club(7568).unwrap();
+        g.fill_squad(&mut squad).unwrap();
+        assert_eq!(squad.players.iter().find(|p| p.id == gone).and_then(|p| p.info.as_deref()), Some("Trn"));
         g.date = crate::date::add_days(&ends, 1).unwrap();
         g.complete_agreements().unwrap();
         let club: Option<i32> = g.world.conn.query_row("SELECT club_id FROM people WHERE id = ?", [gone], |r| r.get(0)).unwrap();

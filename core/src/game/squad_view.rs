@@ -193,11 +193,16 @@ impl Game {
             } else if p.loaned {
                 Some("Emp")
             } else if conn
-                .query_row("SELECT 1 FROM offers WHERE person_id = ? AND status = 'waiting' LIMIT 1", [p.id], |_| Ok(()))
+                .query_row(
+                    "SELECT 1 FROM offers WHERE person_id = ?1 AND status = 'waiting' \
+                     UNION ALL SELECT 1 FROM ai_agreements WHERE person_id = ?1 LIMIT 1",
+                    [p.id],
+                    |_| Ok(()),
+                )
                 .optional()?
                 .is_some()
             {
-                // Transferência acertada, à espera da janela para sair
+                // Transferência acertada (ou pré-contrato com a IA), à espera de sair
                 Some("Trn")
             } else if p.free {
                 // Sem contrato (acabado, mas ainda no clube até se tratar no fim da época, ou

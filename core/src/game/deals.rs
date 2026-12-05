@@ -1050,7 +1050,7 @@ impl Game {
                 && !busy
                 && window
                 && self.loan_of(person)?.is_none(),
-            can_renew: (mine || loaned_out) && blocked.is_none() && !busy,
+            can_renew: (mine || loaned_out) && blocked.is_none() && !busy && self.ai_agreement(person)?.is_none(),
             can_recall: loaned_out && !busy && !self.sacked(),
             can_send_back: loaned_in && !busy && !self.sacked(),
             option_fee: option.map_or(0, |o| o.1),
@@ -1074,8 +1074,21 @@ impl Game {
         let (rank, _) = self.squad_rank(club, person, f.role)?;
         let loan = self.loan_of(person)?.filter(|l| Some(l.0) != f.club);
         let ghost = self.is_ghost(person);
+        // Já acertou a saída com um clube da IA (pré-contrato ou transferência)
+        let agreed: Option<(i32, i64, String)> = self
+            .world
+            .conn
+            .query_row("SELECT to_club, fee, complete_on FROM ai_agreements WHERE person_id = ?", [person], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
         let availability = match listing {
             _ if ghost => "Jogador de enchimento: não está no mercado".into(),
+            _ if agreed.is_some() => {
+                let (to, fee, on) = agreed.as_ref().unwrap();
+                let what = if *fee == 0 { "Pré-contrato" } else { "Transferência acertada" };
+                format!("{what} com o {} (sai em {})", self.club(*to).short_name, cm_date(on))
+            }
             _ if loan.is_some() => format!("Emprestado pelo {}", self.club(loan.as_ref().map_or(0, |l| l.0)).short_name),
             Some((true, _, Some(ask))) => format!("Na lista de transferências ({})", money_text(ask)),
             Some((true, _, None)) => "Na lista de transferências".into(),
