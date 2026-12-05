@@ -52,12 +52,13 @@ impl Game {
         if !self.date.ends_with("-01") || self.sacked() || self.is_national_team(self.club_id) {
             return Ok(());
         }
+        // O elenco e os emprestados a outros clubes
         let ca_now: HashMap<i32, i32> = self
             .world
             .conn
             .prepare_cached(
                 "SELECT p.id, COALESCE(pl.current_ability, 1) FROM people p JOIN players pl ON pl.person_id = p.id
-                 WHERE p.club_id = ? AND p.is_player = 1",
+                 WHERE (p.club_id = ?1 OR p.id IN (SELECT person_id FROM loans WHERE parent_id = ?1)) AND p.is_player = 1",
             )?
             .query_map([self.club_id], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
@@ -68,6 +69,7 @@ impl Game {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         let body = if matches!(self.reserve_mode()?, ReserveMode::BTeam(_)) { None } else { self.report_body(&ca_now, &ca_before)? };
+        let loans = self.loan_report_body(&ca_now, &ca_before)?;
         // O CA de agora fica para o próximo relatório
         self.world.conn.execute("DELETE FROM reserve_report_ca", [])?;
         for (id, ca) in &ca_now {
@@ -77,7 +79,57 @@ impl Game {
             fresh.push(self.news_item(*next_id, "message", "Relatório das reservas".into(), body));
             *next_id += 1;
         }
+        if let Some(body) = loans {
+            fresh.push(self.news_item(*next_id, "message", "Relatório dos emprestados".into(), body));
+            *next_id += 1;
+        }
         Ok(())
+    }
+
+    /// Os jogadores do treinador emprestados a outros clubes: os jogos do último mês e se
+    /// evoluíram; `None` sem emprestados.
+    fn loan_report_body(&self, ca_now: &HashMap<i32, i32>, ca_before: &HashMap<i32, i32>) -> Result<Option<String>> {
+        let out: Vec<(i32, i32, String)> = self
+            .world
+            .conn
+            .prepare_cached(
+                "SELECT l.person_id, p.club_id, l.until FROM loans l JOIN people p ON p.id = l.person_id
+                 WHERE l.parent_id = ? AND p.club_id IS NOT NULL ORDER BY l.until, l.person_id",
+            )?
+            .query_map([self.club_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        if out.is_empty() {
+            return Ok(None);
+        }
+        let from = date::add_days(&self.date, -PERIOD).unwrap_or_default();
+        let mut body = "O seu auxiliar acompanhou os jogadores emprestados no último mês.".to_string();
+        for (id, club, until) in out {
+            let (name, team) = (self.person_name(id)?, self.club(club).short_name);
+            let (games, goals, assists, rating): (i64, i64, i64, Option<f64>) = self.world.conn.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(goals), 0), COALESCE(SUM(assists), 0), AVG(rating) FROM player_matches
+                 WHERE person_id = ? AND club = ? AND date >= ?",
+                params![id, club, from],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            // As ligas de fundo não guardam os jogos de cada jogador
+            let followed = self.division_of(club)?.is_some_and(|d| self.comp_mode(d) == super::leagues::LeagueMode::Play);
+            let mut line = format!("- {name} ({team}, até {}): ", super::cm_date(&until));
+            line += &match rating {
+                Some(r) if games > 0 => format!(
+                    "{games} {}, {goals} {}, {assists} {}, nota média {}",
+                    if games == 1 { "jogo" } else { "jogos" },
+                    if goals == 1 { "gol" } else { "gols" },
+                    if assists == 1 { "assistência" } else { "assistências" },
+                    decimal(r)
+                ),
+                _ if followed => "não jogou".into(),
+                _ => "a liga dele não é acompanhada, sem os números dos jogos".into(),
+            };
+            let grew = ca_now.get(&id).zip(ca_before.get(&id)).is_some_and(|(n, b)| n > b);
+            line += if grew { "; tem evoluído." } else { "." };
+            body += &format!("\n{line}");
+        }
+        Ok(Some(body))
     }
 
     /// O texto do relatório; `None` sem ninguém para subir nem para descer.
@@ -334,16 +386,41 @@ mod tests {
                 &[&outside[1], &(950 + i as i32), d, &PALMEIRAS],
             );
         }
+        // Um emprestado ao Flamengo, com dois jogos lá
+        const FLAMENGO: i32 = 3675;
+        let lent = *squad.iter().rev().find(|id| ![reserves[0], outside[1]].contains(id) && !xi.contains(id)).unwrap();
+        conn(&g, "UPDATE people SET club_id = ? WHERE id = ?", &[&FLAMENGO, &lent]);
+        conn(&g, "INSERT INTO loans (person_id, parent_id, until) VALUES (?, ?, '2025-12-31')", &[&lent, &PALMEIRAS]);
+        for (i, d) in ["2025-06-12", "2025-06-19"].iter().enumerate() {
+            conn(
+                &g,
+                "INSERT INTO player_matches (person_id, fixture, date, competition, club, rating, goals, assists) VALUES (?, ?, ?, 1, ?, 7.0, 1, 0)",
+                &[&lent, &(980 + i as i32), d, &FLAMENGO],
+            );
+        }
         assert!(g.date.ends_with("-01"));
         let (mut fresh, mut next_id) = (Vec::new(), 1000);
         g.reserve_report(&mut fresh, &mut next_id).unwrap();
+        let loans = fresh.iter().find(|n| n.title == "Relatório dos emprestados").expect("o relatório dos emprestados");
+        let lent_name = g.person_name(lent).unwrap();
+        assert!(loans.body.contains(&format!("{lent_name} (Flamengo, até 31/12/2025): 2 jogos, 2 gols")), "{}", loans.body);
         let n = fresh.iter().find(|n| n.title == "Relatório das reservas").expect("o relatório");
         let (up, down) = (g.person_name(reserves[0]).unwrap(), g.person_name(outside[1]).unwrap());
         assert!(n.body.contains("Quem merece subir") && n.body.contains(&format!("{up} tem feito grandes exibições")), "{}", n.body);
         assert!(n.body.contains("nota média 7,8 em 3 jogos"), "{}", n.body);
         assert!(n.body.contains("Quem deveria descer") && n.body.contains(&format!("{down} está em má forma")), "{}", n.body);
         let saved: i64 = g.world.conn.query_row("SELECT COUNT(*) FROM reserve_report_ca", [], |r| r.get(0)).unwrap();
-        assert_eq!(saved as usize, squad.len());
+        // O elenco e os emprestados (os do patch e o de cima, que já estava na conta do elenco)
+        let lent_out: i64 = g
+            .world
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM loans l JOIN players pl ON pl.person_id = l.person_id WHERE l.parent_id = ? AND l.person_id <> ?",
+                [PALMEIRAS, lent],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(saved, squad.len() as i64 + lent_out);
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }
