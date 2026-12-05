@@ -35,6 +35,8 @@ const VIOLENT_TEMPER: i32 = 28;
 /// Dias entre dois castigos e entre dois comentários na imprensa sobre o mesmo jogador.
 const DISCIPLINE_DAYS: i32 = 7;
 const PRESS_DAYS: i32 = 21;
+/// Profissionalismo até ao qual o elogio, com a moral no máximo, o deixa acomodado.
+const COMPLACENT_PROFESSIONALISM: i32 = 10;
 
 /// O diálogo "Disciplinar Jogador".
 #[derive(Debug, Clone, Serialize, TS)]
@@ -195,7 +197,8 @@ impl Game {
         let m = self.mind(person)?;
         let st = self.squads.state(person);
         let (delta, title, reaction) = if praise {
-            if st.morale >= 18 {
+            // Só o pouco profissional, já no máximo, se acomoda
+            if st.morale >= 20 && m.professionalism <= COMPLACENT_PROFESSIONALISM {
                 (
                     0,
                     format!("{name} elogiado"),
@@ -204,6 +207,7 @@ impl Game {
             } else {
                 // Vale mais para quem está em baixo ou joga pouco
                 let boost = if st.morale <= 8 || st.missed >= 3 { 4 } else { 2 };
+                self.remove_unhappy(person, "support")?;
                 (boost, format!("{name} elogiado"), format!("{name} ficou contente com os elogios do treinador na imprensa."))
             }
         } else if m.determination + m.professionalism >= 30 {

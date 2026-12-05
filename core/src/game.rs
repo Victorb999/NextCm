@@ -211,7 +211,8 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 85: a folha a mais dada no editor (`board.wage_extra`), sem sair dos fundos.
 /// 86: os jogos seguidos fora da melhor posição (`player_state.offbest`), insatisfação.
 /// 87: as competições das sub-21 (459–461), 4.0 item 29.
-pub const SAVE_VERSION: i32 = 87;
+/// 88: os jogos seguidos fora de posição (`player_state.outpos`), insatisfação.
+pub const SAVE_VERSION: i32 = 88;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -967,6 +968,7 @@ impl Game {
             tx.execute_batch(news_archive::NEWS_ARCHIVE_SCHEMA)?;
             tx.execute_batch(blocked_move::BLOCKED_SCHEMA)?;
             tx.execute_batch(squad_moods::OFFBEST_SCHEMA)?;
+            tx.execute_batch(squad_moods::OUTPOS_SCHEMA)?;
             tx.execute_batch(internationals::U21_SCHEMA)?;
             // O saldo do 1.º dia: o do banco escalado, até uma parte das receitas
             let banks: Vec<(i32, i64, i32, Option<i32>)> = tx
@@ -1671,6 +1673,12 @@ impl Game {
             world.conn.execute("UPDATE game SET version = 87", [])?;
             version = 87;
         }
+        // Save 88: os jogos seguidos fora de posição
+        if version == 87 {
+            world.conn.execute_batch(squad_moods::OUTPOS_SCHEMA)?;
+            world.conn.execute("UPDATE game SET version = 88", [])?;
+            version = 88;
+        }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
                 "Jogo salvo numa versão diferente do NextCM (formato {version}, esperado {SAVE_VERSION})."
@@ -1735,7 +1743,7 @@ impl Game {
         let states = world
             .conn
             .prepare(
-                "SELECT person_id, condition, morale, yellows, suspended, injury, injury_until, apps, missed, reserve, offbest FROM player_state",
+                "SELECT person_id, condition, morale, yellows, suspended, injury, injury_until, apps, missed, reserve, offbest, outpos FROM player_state",
             )?
             .query_map([], |r| {
                 Ok((
@@ -1749,6 +1757,7 @@ impl Game {
                         apps: r.get(7)?,
                         missed: r.get(8)?,
                         offbest: r.get(10)?,
+                        outpos: r.get(11)?,
                         reserve: r.get::<_, i32>(9)? != 0,
                     },
                 ))
@@ -1972,8 +1981,8 @@ impl Game {
         tx.execute("DELETE FROM player_state", [])?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO player_state (person_id, condition, morale, yellows, suspended, injury, injury_until, apps, missed, reserve, offbest)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO player_state (person_id, condition, morale, yellows, suspended, injury, injury_until, apps, missed, reserve, offbest, outpos)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )?;
             for (id, st) in &self.squads.states {
                 if *st != PlayerState::default() {
@@ -1988,7 +1997,8 @@ impl Game {
                         st.apps,
                         st.missed,
                         st.reserve as i32,
-                        st.offbest
+                        st.offbest,
+                        st.outpos
                     ])?;
                 }
             }

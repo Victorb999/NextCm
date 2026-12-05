@@ -15,6 +15,8 @@ use crate::{Result, date, personality};
 
 /// Jogos seguidos fora da melhor posição (save 86).
 pub(super) const OFFBEST_SCHEMA: &str = "ALTER TABLE player_state ADD COLUMN offbest INTEGER NOT NULL DEFAULT 0;";
+/// Jogos seguidos fora de posição (save 88).
+pub(super) const OUTPOS_SCHEMA: &str = "ALTER TABLE player_state ADD COLUMN outpos INTEGER NOT NULL DEFAULT 0;";
 
 /// Uma função boa (13+) com tantos pontos abaixo da melhor dele, e os jogos seguidos assim
 /// até achar que a melhor posição é outra.
@@ -32,7 +34,7 @@ const LIFESTYLE_SETTLE: i32 = 14;
 const LIFESTYLE_DAYS: i32 = 150;
 const LIFESTYLE_PULL: i32 = -160;
 /// Problemas pessoais: probabilidade por segunda-feira (o dobro com profissionalismo até 8).
-const PERSONAL_CHANCE: f64 = 0.001;
+const PERSONAL_CHANCE: f64 = 0.0003;
 const PERSONAL_PROFESSIONALISM: i32 = 8;
 /// Merece um papel mais importante: nos últimos jogos, titular em tantos (o ambicioso em menos;
 /// abaixo de [`ROLE_MIN_AMBITION`] nunca), com esta nota média; os jovens só se ambiciosos.

@@ -86,6 +86,8 @@ const TEAMMATE_CHANCE: f64 = 0.01;
 /// qual está à vontade.
 const POSITION_BAD: i32 = 10;
 const POSITION_OK: i32 = 13;
+/// Jogos seguidos fora de posição até se queixar.
+const POSITION_GAMES: i32 = 6;
 /// Minuto até ao qual sair substituído a jogar bem (nota 7 ou mais) magoa um ambicioso.
 /// Saiu cedo a jogar bem: só um titular ambicioso e de mau feitio se queixa (9/11: era
 /// frequente demais; no CM quase nunca se vê).
@@ -466,7 +468,10 @@ impl Game {
                 let detail = format!("aos {minute}' contra o {against} ({})", super::cm_date(&self.date));
                 self.add_unhappy_with(l.id, "subbed", Some(&detail))?;
             }
-            if l.fit < POSITION_BAD {
+            // Fora de posição: jogos seguidos
+            let s = self.squads.states.entry(l.id).or_default();
+            s.outpos = if l.fit < POSITION_BAD { s.outpos + 1 } else { 0 };
+            if s.outpos >= POSITION_GAMES {
                 self.add_unhappy(l.id, "position")?;
             } else if l.fit >= POSITION_OK {
                 self.remove_unhappy(l.id, "position")?;
@@ -1414,7 +1419,12 @@ mod tests {
         g.match_moods(PALMEIRAS, &[line(other, 6, Some(55), 7.8)], "Santos").unwrap();
         let reasons = g.unhappy_reasons(other).unwrap();
         assert!(reasons.iter().any(|r| r.starts_with("Descontente por ter sido substituído aos 55' contra o Santos")), "{reasons:?}");
-        assert!(reasons.contains(&reason_text("position").to_string()));
+        // Fora de posição: só ao fim de 6 jogos seguidos
+        assert!(!reasons.contains(&reason_text("position").to_string()));
+        for _ in 1..POSITION_GAMES {
+            g.match_moods(PALMEIRAS, &[line(other, 6, None, 6.0)], "Santos").unwrap();
+        }
+        assert!(g.unhappy_reasons(other).unwrap().contains(&reason_text("position").to_string()));
         // À vontade na posição e a acabar o jogo: a queixa da posição passa
         g.match_moods(PALMEIRAS, &[line(other, 15, None, 6.0)], "Santos").unwrap();
         assert!(!g.unhappy_reasons(other).unwrap().contains(&reason_text("position").to_string()));
