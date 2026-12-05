@@ -29,4 +29,8 @@ knockout: boolean,
  * No mata-mata, a etiqueta de cada clube no lugar da posição: a divisão nas copas nacionais
  * ("Série B") e o código do país nas internacionais ("ITA").
  */
-homeTag: string | null, awayTag: string | null, };
+homeTag: string | null, awayTag: string | null, 
+/**
+ * No jogo de volta: os gols da ida, [mandante, visitante] deste jogo (para o agregado).
+ */
+firstLeg: [number, number] | null, };

@@ -2937,6 +2937,7 @@ impl Game {
             knockout: m.tie.is_some(),
             home_tag: m.tie.and_then(|_| self.knockout_tag(m.competition_id, m.home_id)),
             away_tag: m.tie.and_then(|_| self.knockout_tag(m.competition_id, m.away_id)),
+            first_leg: self.first_leg(m),
         }
     }
 
@@ -4584,6 +4585,7 @@ mod tests {
             knockout: true,
             home_tag: None,
             away_tag: None,
+            first_leg: None,
         };
         let tactics = |id: i32| w.auto_tactics(id, None, Instructions::default()).unwrap();
         let play = |seed: u64, decider: Decider| {

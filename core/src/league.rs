@@ -86,6 +86,9 @@ pub struct Fixture {
     pub home_tag: Option<String>,
     #[serde(default)]
     pub away_tag: Option<String>,
+    /// No jogo de volta: os gols da ida, [mandante, visitante] deste jogo (para o agregado).
+    #[serde(default)]
+    pub first_leg: Option<(i32, i32)>,
 }
 
 /// Uma linha da classificação: J V E D M S P.

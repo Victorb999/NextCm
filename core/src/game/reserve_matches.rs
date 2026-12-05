@@ -218,6 +218,7 @@ impl Game {
                 knockout: false,
                 home_tag: None,
                 away_tag: None,
+                first_leg: None,
             });
         }
         Ok(out)
@@ -353,6 +354,7 @@ impl Game {
             knockout: false,
             home_tag: None,
             away_tag: None,
+            first_leg: None,
         };
         let report = self.match_report(-fixture)?;
         Ok(super::player_record::MatchSheet { fixture: fixture_view, home: home_lines, away: away_lines, report })

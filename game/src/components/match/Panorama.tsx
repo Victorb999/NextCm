@@ -163,6 +163,9 @@ export function Panorama({
       : view.finished
         ? ` · FIN ${view.homeGoals}-${view.awayGoals}${pens || (view.extraTime ? ' (prorr.)' : '')}`
         : ''
+  // Jogo de volta: o agregado com o placar de agora
+  const leg = view.fixture.firstLeg
+  const aggregate = leg ? ` · AGR ${leg[0] + view.homeGoals}-${leg[1] + view.awayGoals}` : ''
   // Os cartões que o relato já mostrou
   const cards = (kind: string) => said.filter((l) => l.kind === kind && l.last).length
   const [yellows, reds] = [cards('yellow'), cards('red')]
@@ -180,6 +183,7 @@ export function Panorama({
         <span className="rounded bg-black/50 px-2 py-0.5 text-[12px] font-bold font-mono uppercase tracking-wider text-cm-mint">
           {view.fixture.competition}
           {score}
+          {aggregate}
         </span>
       </div>
       {/* Durante o jogo, os marcadores ficam em cima, longe da caixa do relato */}

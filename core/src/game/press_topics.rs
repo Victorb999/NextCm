@@ -580,6 +580,12 @@ mod tests {
         let q = g.knockout_result(&decider, (1, 1), &mut rng).expect("jogo único");
         assert!(q.text.contains("pênaltis") && !q.text.contains("ponto"), "{}", q.text);
         assert!(g.knockout_result(&game(900_003), (1, 1), &mut rng).is_none(), "fora do mata-mata");
+        // Na volta, os gols da ida pelo mandante deste jogo (o agregado da partida ao vivo)
+        let ida = Match { stage: 8, home_id: rival, away_id: PALMEIRAS, ..ko(900_004, 1, (2, 1), None) };
+        g.matches.push(ida);
+        let volta = Match { stage: 8, result: None, ..ko(900_005, 2, (0, 0), None) };
+        assert_eq!(g.first_leg(&volta), Some((1, 2)));
+        assert_eq!(g.first_leg(&first_leg), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

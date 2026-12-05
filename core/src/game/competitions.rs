@@ -971,6 +971,15 @@ impl Game {
         Some(total)
     }
 
+    /// No jogo de volta: os gols da ida, pelo mandante e o visitante deste jogo.
+    pub(super) fn first_leg(&self, m: &Match) -> Option<(i32, i32)> {
+        let (Some(tie), 2) = (m.tie, m.leg) else { return None };
+        let year = regulation::season_of(m.competition_id, &m.date);
+        let games = self.tie_games(m.competition_id, year, m.stage as usize, m.round, tie);
+        let ida = games.into_iter().find(|g| g.leg == 1)?;
+        Self::aggregate(&[ida], m.home_id)
+    }
+
     /// Quem passou numa eliminatória (golos no total e, empatado, penáltis).
     pub(super) fn tie_winner(games: &[&Match]) -> Option<i32> {
         let last = games.last()?;
