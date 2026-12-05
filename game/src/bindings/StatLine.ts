@@ -7,7 +7,11 @@ export type StatLine = {
 /**
  * Jogos e, desses, a sair do banco.
  */
-apps: number, subs: number, goals: number, assists: number, 
+apps: number, subs: number, goals: number, 
+/**
+ * Golos sofridos pela equipa nos jogos dele (a coluna Sof dos goleiros).
+ */
+conceded: number, assists: number, 
 /**
  * Homem do jogo.
  */

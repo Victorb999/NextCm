@@ -57,10 +57,12 @@ struct Story {
     link: Option<String>,
     /// A venda de um jogador do treinador (jogador, comprador, valor): a notícia leva os botões.
     sale: Option<(i32, i32, i64)>,
+    /// O jovem do treinador que promete: a notícia leva os botões Elogiar / Pedir calma.
+    young: Option<i32>,
 }
 
 fn story(topic: &'static str, title: String, body: String) -> Story {
-    Story { topic, title, body, link: None, sale: None }
+    Story { topic, title, body, link: None, sale: None, young: None }
 }
 
 /// "7,4", como nas notas.
@@ -111,6 +113,9 @@ impl Game {
             n.quiet = quiet;
             if let Some((person, buyer, fee)) = s.sale {
                 n.offer_id = Some(self.rumour_reply(person, buyer, fee)?);
+            }
+            if let Some(person) = s.young {
+                n.offer_id = Some(self.rumour_reply_kind("young", person, self.club_id, 0)?);
             }
             fresh.push(n);
             *next_id += 1;
@@ -213,13 +218,19 @@ impl Game {
             let avg = r.iter().sum::<f64>() / r.len() as f64;
             let name = self.person_name(id)?;
             if age <= 21 && avg >= 7.2 {
-                out.push(story("young", 
+                // No clube do treinador, a resposta é dele (os botões); nos outros, o clube pede calma
+                let mine = club == self.club_id;
+                let calm = if mine { String::new() } else { format!("\n\nNo {team}, a palavra é calma: ele ainda tem muito a aprender.") };
+                let mut s = story(
+                    "young",
                     format!("{name} promete"),
                     format!(
                         "As exibições de {name}, jovem de {age} anos do {team}, foram elogiadas por um jornal nacional, que o descreve como \
-                         um jogador promissor que deverá ter um futuro radioso.\n\nNo {team}, a palavra é calma: ele ainda tem muito a aprender."
+                         um jogador promissor que deverá ter um futuro radioso.{calm}"
                     ),
-                ));
+                );
+                s.young = mine.then_some(id);
+                out.push(s);
             }
             if young_only {
                 continue;
@@ -597,12 +608,61 @@ impl Game {
     /// O rumor de venda de um jogador do treinador: a mensagem para responder (uma proposta
     /// `kind = 'rumour'`, sem efeito no mercado).
     fn rumour_reply(&self, person: i32, buyer: i32, fee: i64) -> Result<i32> {
+        self.rumour_reply_kind("rumour", person, buyer, fee)
+    }
+
+    /// A mensagem para responder à imprensa: 'rumour' (venda) ou 'young' (o jovem que promete).
+    fn rumour_reply_kind(&self, kind: &str, person: i32, buyer: i32, fee: i64) -> Result<i32> {
         let until = date::add_days(&self.date, REPLY_DAYS).unwrap_or_default();
         self.world.conn.execute(
-            "INSERT INTO offers (kind, person_id, buyer, seller, fee, status, answer_on, created) VALUES ('rumour', ?, ?, ?, ?, 'asked', ?, ?)",
-            params![person, buyer, self.club_id, fee, until, self.date],
+            "INSERT INTO offers (kind, person_id, buyer, seller, fee, status, answer_on, created) VALUES (?, ?, ?, ?, ?, 'asked', ?, ?)",
+            params![kind, person, buyer, self.club_id, fee, until, self.date],
         )?;
         Ok(self.world.conn.last_insert_rowid() as i32)
+    }
+
+    /// O texto e os botões da resposta sobre o jovem que promete.
+    pub(super) fn young_view(&self, o: &Offer, name: &str, until: &str) -> (String, Vec<OfferAction>) {
+        match o.status.as_str() {
+            "asked" => (
+                format!("Um jornal nacional elogiou as exibições de {name}. Responda à imprensa até {until}."),
+                vec![action("praise", "Elogiar"), action("calm", "Pedir calma")],
+            ),
+            "praised" => (format!("Elogiou {name} na imprensa."), Vec::new()),
+            "calmed" => (format!("Pediu calma com {name}: ainda tem muito a aprender."), Vec::new()),
+            _ => (format!("Não comentou as exibições de {name}."), Vec::new()),
+        }
+    }
+
+    /// Elogiar tem o efeito do elogio público (Disciplinar, `press_reaction`); pedir calma só
+    /// dá notícia.
+    pub(super) fn answer_young(&mut self, o: &Offer, key: &str) -> Result<OfferView> {
+        if o.status != "asked" || !matches!(key, "praise" | "calm") {
+            return Err(Error::Invalid("Essa mensagem não aceita mais essa resposta.".into()));
+        }
+        let club: Option<i32> = self.world.conn.query_row("SELECT club_id FROM people WHERE id = ?", [o.person], |r| r.get(0))?;
+        if club != Some(self.club_id) {
+            self.set_status(o.id, "lapsed", None)?;
+            return Err(Error::Invalid("O jogador já não está no clube.".into()));
+        }
+        if key == "praise" {
+            self.set_status(o.id, "praised", None)?;
+            let (title, reaction) = self.press_reaction(o.person, true)?;
+            self.world
+                .conn
+                .execute("INSERT INTO player_log (person_id, kind, date) VALUES (?, 'praise', ?)", params![o.person, self.date])?;
+            self.post_news_as("press", title, reaction);
+        } else {
+            self.set_status(o.id, "calmed", None)?;
+            let (name, team) = (self.person_name(o.person)?, self.club(self.club_id).short_name);
+            self.post_news_as(
+                RUMOUR,
+                format!("{team} pede calma com {name}"),
+                format!("O técnico do {team} pediu calma com {name}: \"Ele ainda tem muito a aprender.\""),
+            );
+        }
+        self.unsaved = true;
+        self.offer_view(o.id)
     }
 
     /// O texto e os botões da resposta ao rumor.
@@ -715,6 +775,15 @@ mod tests {
         let id = g.rumour_reply(p, b, fee).unwrap();
         g.answer_offer(id, "confirm", None).unwrap();
         assert!(g.news.iter().take(2).any(|n| n.title.contains("admite")));
+        // O jovem que promete: o treinador elogia (o efeito do elogio público) ou pede calma
+        let id = g.rumour_reply_kind("young", p, g.club_id, 0).unwrap();
+        assert_eq!(keys(&g, id), ["praise", "calm"]);
+        g.answer_offer(id, "praise", None).unwrap();
+        assert!(g.news[0].title.contains("elogiado"));
+        assert!(g.answer_offer(id, "calm", None).is_err(), "já respondeu");
+        let id = g.rumour_reply_kind("young", p, g.club_id, 0).unwrap();
+        g.answer_offer(id, "calm", None).unwrap();
+        assert!(g.news[0].title.contains("pede calma"));
         let world = g.world_stories(&mut rng).unwrap();
         assert!(world.iter().any(|s| s.link.is_some()), "as estrelas das ligas assinadas");
         // O desmentido: o jogador não saiu; se tivesse ido para o comprador, nada

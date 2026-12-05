@@ -214,6 +214,8 @@ pub struct StatLine {
     pub apps: i32,
     pub subs: i32,
     pub goals: i32,
+    /// Golos sofridos pela equipa nos jogos dele (a coluna Sof dos goleiros).
+    pub conceded: i32,
     pub assists: i32,
     /// Homem do jogo.
     pub mom: i32,

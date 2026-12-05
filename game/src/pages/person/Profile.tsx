@@ -215,7 +215,7 @@ export default function Profile({ p }: { p: PersonProfile }) {
       )}
       {pl && p.seasons[0]?.byKind.length ? (
         <Panel title={`Estatísticas da Temporada ${p.seasons[0].label}`} className="shrink-0">
-          <SeasonTable byKind={p.seasons[0].byKind} />
+          <SeasonTable byKind={p.seasons[0].byKind} keeper={!!p.player?.positions.some((t) => t.code === 'GR' && t.natural)} />
         </Panel>
       ) : (
         pl && (

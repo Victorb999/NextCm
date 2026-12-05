@@ -149,6 +149,7 @@ struct Totals {
     shots: i32,
     on_target: i32,
     rating: f64,
+    conceded: i32,
 }
 
 impl Totals {
@@ -194,6 +195,7 @@ impl Totals {
         self.shots += o.shots;
         self.on_target += o.on_target;
         self.rating += o.rating;
+        self.conceded += o.conceded;
     }
 
     fn line(&self) -> StatLine {
@@ -203,6 +205,7 @@ impl Totals {
             apps: self.apps,
             subs: self.subs,
             goals: self.goals,
+            conceded: self.conceded,
             assists: self.assists,
             mom: self.mom,
             pass_pct: pct(self.passes_ok, self.passes),
@@ -454,12 +457,13 @@ impl Game {
 
     /// Carreira por época com as estatísticas, lesões, suspensões e títulos.
     fn fill_history(&self, p: &mut PersonProfile) -> Result<()> {
-        type Row = (i32, i32, String, bool, bool, i32, i32, i32, i32, i32, i32, i32, i32, f64);
+        type Row = (i32, i32, String, bool, bool, i32, i32, i32, i32, i32, i32, i32, i32, f64, i32);
         let rows: Vec<Row> = self
             .world
             .conn
             .prepare_cached(
-                "SELECT club, competition, date, sub, mom, goals, assists, passes, passes_ok, tackles, dribbles, shots, on_target, rating
+                "SELECT club, competition, date, sub, mom, goals, assists, passes, passes_ok, tackles, dribbles, shots, on_target, rating,
+                        fixture
                  FROM player_matches WHERE person_id = ? ORDER BY date",
             )?
             .query_map([p.id], |r| {
@@ -478,9 +482,20 @@ impl Game {
                     r.get(11)?,
                     r.get(12)?,
                     r.get(13)?,
+                    r.get(14)?,
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?;
+        // Os golos sofridos: os do adversário no resultado de cada jogo dele
+        // shortcut: o jogo todo, mesmo quando entrou ou saiu a meio; contar por minuto se pedirem
+        let fixtures: std::collections::HashSet<i32> = rows.iter().map(|r| r.14).collect();
+        let results: std::collections::HashMap<i32, (i32, i32, i32)> = self
+            .matches
+            .iter()
+            .filter(|m| fixtures.contains(&m.id))
+            .filter_map(|m| m.result.map(|(h, a)| (m.id, (m.home_id, h as i32, a as i32))))
+            .collect();
+        let conceded = |club: i32, fixture: i32| results.get(&fixture).map_or(0, |&(home, h, a)| if club == home { a } else { h });
         // Por época (a da competição) e clube; dentro, por tipo de competição
         let mut seasons: BTreeMap<(i32, i32), (String, BTreeMap<&'static str, Totals>)> = BTreeMap::new();
         for r in &rows {
@@ -489,6 +504,7 @@ impl Game {
             let entry = seasons.entry((year, club)).or_insert_with(|| (regulation::season_label(comp, year), BTreeMap::new()));
             let t = entry.1.entry(self.comp_kind(comp)).or_default();
             t.add(r.3, r.4, r.5, r.6, r.7, r.8, r.9, r.10, r.11, r.12, r.13);
+            t.conceded += conceded(club, r.14);
         }
         // Emprestado: o clube atual, com o empréstimo em curso
         let on_loan: bool =
@@ -822,6 +838,10 @@ mod tests {
         assert_eq!(season.stats.apps, 1);
         assert!(season.stats.pass_pct.is_some() && season.stats.rating.is_some());
         assert_eq!(season.by_kind.last().map(|k| k.0.as_str()), Some("Jogos Oficiais"));
+        // Os golos sofridos: os do adversário no resultado do jogo
+        let m = g.matches.iter().find(|m| m.date == first && (m.home_id == 7568 || m.away_id == 7568)).unwrap();
+        let (h, a) = m.result.unwrap();
+        assert_eq!(season.stats.conceded, if m.home_id == 7568 { a } else { h } as i32);
         let passes: i64 = g.world.conn.query_row("SELECT SUM(passes) FROM player_matches", [], |r| r.get(0)).unwrap();
         let moms: i64 = g.world.conn.query_row("SELECT COUNT(DISTINCT fixture) - SUM(mom) FROM player_matches", [], |r| r.get(0)).unwrap();
         assert!(passes > 0);

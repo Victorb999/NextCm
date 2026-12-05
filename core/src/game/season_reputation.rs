@@ -27,6 +27,21 @@ const FORM: (i32, i32) = (2, 1);
 const FEW_GAMES: i64 = 5;
 const KNOWN: i32 = 120;
 const BENCHED: (i32, i32) = (-2, -1);
+/// A reputação do treinador (0–10.000) pelo título continental (vezes o peso) e pela copa
+/// nacional; a liga já conta no balanço da Diretoria.
+const MANAGER_CONTINENTAL: f64 = 500.0;
+const MANAGER_CUP: i32 = 100;
+
+/// O que o título vale para a reputação do treinador.
+fn manager_title_bonus(continental: bool, cup: bool, weight: f64) -> i32 {
+    if continental {
+        (MANAGER_CONTINENTAL * weight).round() as i32
+    } else if cup {
+        MANAGER_CUP
+    } else {
+        0
+    }
+}
 
 impl Game {
     /// Soma reputação (atual, mundial) aos jogadores, entre 0 e 200.
@@ -60,7 +75,11 @@ impl Game {
             return Ok(());
         }
         let weight = self.league_weight(comp);
-        let (current, world) = if !self.comp_nations.contains_key(&comp) {
+        let continental = !self.comp_nations.contains_key(&comp);
+        if winner == self.club_id && !self.sacked() {
+            self.change_manager_rep(manager_title_bonus(continental, reg.is_cup(), weight))?;
+        }
+        let (current, world) = if continental {
             (CONTINENTAL.0 * weight, CONTINENTAL.1 * weight)
         } else if reg.is_cup() {
             CUP
@@ -142,6 +161,14 @@ mod tests {
     const FLAMENGO: i32 = 3675;
 
     #[test]
+    fn manager_title_bonus_by_competition() {
+        assert_eq!(manager_title_bonus(true, true, 1.0), 500, "Champions");
+        assert_eq!(manager_title_bonus(true, true, 0.8), 400, "Liga Europa");
+        assert_eq!(manager_title_bonus(false, true, 0.5), 100, "copa nacional");
+        assert_eq!(manager_title_bonus(false, false, 1.0), 0, "liga: no balanço da Diretoria");
+    }
+
+    #[test]
     fn titles_and_form_move_player_reputation() {
         let Some(path) = crate::World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
         let dir = crate::TempDir::new(format!("nextcm-reputacao-jogadores-{}", std::process::id()));
@@ -210,7 +237,9 @@ mod tests {
         let rep = |id: i32| -> i32 {
             g.world.conn.query_row("SELECT current_reputation FROM players WHERE person_id = ?", [id], |r| r.get(0)).unwrap()
         };
+        let manager = g.manager_rep().unwrap();
         g.title_reputation(SERIE_A).unwrap();
+        assert_eq!(g.manager_rep().unwrap(), manager, "a liga do treinador conta no balanço da Diretoria, não aqui");
         assert_eq!(rep(star), (star_rep + 3).min(200), "o campeão que jogou ganha pelo título");
         assert_eq!(rep(bench), bench_rep, "quem não jogou não ganha pelo título");
         g.form_reputation(SERIE_A).unwrap();

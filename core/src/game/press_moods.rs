@@ -214,7 +214,7 @@ impl Game {
     /// Sem resposta no prazo: a preocupação fica; o rumor de venda fica sem comentário.
     pub(super) fn worries_lapse(&self) -> Result<()> {
         self.world.conn.execute(
-            "UPDATE offers SET status = 'lapsed' WHERE kind IN ('worry', 'rumour') AND status = 'asked' AND answer_on < ?",
+            "UPDATE offers SET status = 'lapsed' WHERE kind IN ('worry', 'rumour', 'young') AND status = 'asked' AND answer_on < ?",
             [&self.date],
         )?;
         Ok(())

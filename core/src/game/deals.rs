@@ -1355,6 +1355,7 @@ impl Game {
             },
             _ if o.kind == "worry" => self.worry_view(&o, &name, &until)?,
             _ if o.kind == "rumour" => self.rumour_view(&o, &name, &until),
+            _ if o.kind == "young" => self.young_view(&o, &name, &until),
             _ if o.kind == "request" => match o.status.as_str() {
                 "pending" => (
                     format!("{name} pede para ser colocado na lista de transferências. Responda até {until}."),
@@ -1407,6 +1408,10 @@ impl Game {
                     buyer.short_name, buyer.short_name
                 ),
                 Vec::new(),
+            ),
+            (true, "confirm") if loan => (
+                format!("Emprestar {name} ao {} {}? Confirme até {until}.", buyer.short_name, loan_terms.text()),
+                vec![action("confirm", "Confirmar"), action("reject", "Cancelar Negócio")],
             ),
             (true, "confirm") => (
                 format!("Vender {name} ao {} por {terms}? Confirme até {until}.", buyer.short_name),
@@ -1670,6 +1675,9 @@ impl Game {
         if o.kind == "rumour" {
             return self.answer_rumour(&o, key);
         }
+        if o.kind == "young" {
+            return self.answer_young(&o, key);
+        }
         if o.kind == "contract" {
             self.answer_contract(&o, key)?;
             return self.offer_view(id);
@@ -1917,6 +1925,15 @@ impl Game {
             let until = date::add_days(&today, SALE_CONFIRM_DAYS).unwrap_or_default();
             self.set_status(o.id, "confirm", Some(&until))?;
             // Como no CM: o comprador "prepara-se para comprar" e falta a confirmação do treinador
+            if o.kind == "loan" {
+                let body = format!(
+                    "O empréstimo de {name} ao {buyer} ({}) já pode ser concluído.\n\nConfirme até {}.",
+                    o.loan_terms().text(),
+                    cm_date(&until)
+                );
+                self.offer_news(fresh, next_id, format!("{buyer} se prepara para receber {name} emprestado"), body, o.id);
+                continue;
+            }
             let body = format!(
                 "O negócio de {} pela transferência de {name} {} para {buyer} já pode ser concluído.
 
@@ -3100,6 +3117,10 @@ mod tests {
         let status = |id: i32| -> String { g.world.conn.query_row("SELECT status FROM offers WHERE id = ?", [id], |r| r.get(0)).unwrap() };
         assert_eq!(status(closed), "collapsed", "a janela do Flamengo fechou");
         assert_eq!(status(open), "faxed", "a da Roma continua aberta");
+        // O empréstimo à espera da confirmação fala de empréstimo, não de venda
+        g.world.conn.execute("UPDATE offers SET status = 'confirm' WHERE id = ?", [open]).unwrap();
+        let text = g.offer_view(open).unwrap().text;
+        assert!(text.starts_with("Emprestar"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

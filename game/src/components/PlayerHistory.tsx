@@ -19,14 +19,18 @@ const VIEWS: { key: View; label: string }[] = [
   { key: 'honours', label: 'Currículo' },
 ]
 
-const STAT_HEAD = ['Pres', 'Gol', 'Asts', 'HdJ', '%', 'Crt', 'Drb', 'Rem', 'Cla M']
+/** O cabeçalho das estatísticas; nos goleiros, os gols sofridos (Sof) no lugar dos marcados. */
+const statHead = (keeper: boolean) => ['Pres', keeper ? 'Sof' : 'Gol', 'Asts', 'HdJ', '%', 'Crt', 'Drb', 'Rem', 'Cla M']
+
+/** O jogador é goleiro de origem (como no CM, a coluna Sof). */
+const isKeeper = (p: PersonProfile) => !!p.player?.positions.some((t) => t.code === 'GR' && t.natural)
 
 /** As colunas de números de uma linha (o "-" quando não há dados). */
-function statCells(s: StatLine): ReactNode[] {
+function statCells(s: StatLine, keeper: boolean): ReactNode[] {
   const dash = (v: number | null | undefined, f: (v: number) => string) => (v == null ? '-' : f(v))
   return [
     s.subs ? `${s.apps} (${s.subs})` : s.apps,
-    s.goals,
+    keeper ? s.conceded : s.goals,
     s.rating == null && s.apps ? '-' : s.assists,
     s.rating == null && s.apps ? '-' : s.mom,
     dash(s.passPct, (v) => `${v}%`),
@@ -155,18 +159,19 @@ function timeOut(days: number) {
 }
 
 /** Uma época por tipo de competição, com a linha dos jogos oficiais (também no Perfil Geral). */
-export function SeasonTable({ byKind }: { byKind: [string, StatLine][] }) {
+export function SeasonTable({ byKind, keeper }: { byKind: [string, StatLine][]; keeper: boolean }) {
   return (
     <Table
-      head={['Competição', ...STAT_HEAD]}
-      rows={byKind.slice(0, -1).map(([k, s]) => [k, ...statCells(s)])}
-      total={byKind.length ? ['Jogos Oficiais', ...statCells(byKind[byKind.length - 1]![1])] : undefined}
+      head={['Competição', ...statHead(keeper)]}
+      rows={byKind.slice(0, -1).map(([k, s]) => [k, ...statCells(s, keeper)])}
+      total={byKind.length ? ['Jogos Oficiais', ...statCells(byKind[byKind.length - 1]![1], keeper)] : undefined}
     />
   )
 }
 
 export default function PlayerHistory({ p }: { p: PersonProfile }) {
   const nav = useNav()
+  const keeper = isKeeper(p)
   const [view, setView] = useState<View>('career')
   // A época escolhida para o quadro de baixo (por omissão a mais recente com dados do jogo)
   const played = p.seasons.filter((s) => s.byKind.length > 0)
@@ -215,6 +220,7 @@ export default function PlayerHistory({ p }: { p: PersonProfile }) {
     apps: career.apps,
     subs: p.seasons.reduce((t, s) => t + s.stats.subs, 0),
     goals: career.goals,
+    conceded: p.seasons.reduce((t, s) => t + s.stats.conceded, 0),
     assists: career.assists,
     mom: p.seasons.reduce((t, s) => t + s.stats.mom, 0),
     passPct: null,
@@ -228,11 +234,11 @@ export default function PlayerHistory({ p }: { p: PersonProfile }) {
   if (view === 'career') {
     top = (
       <Table
-        head={['Temporada', 'Clube', ...STAT_HEAD]}
+        head={['Temporada', 'Clube', ...statHead(keeper)]}
         first={2}
-        rows={p.seasons.map((s) => [s.label, clubLink(s.club, s.onLoan, s.transfer), ...statCells(s.stats)])}
+        rows={p.seasons.map((s) => [s.label, clubLink(s.club, s.onLoan, s.transfer), ...statCells(s.stats, keeper)])}
         selected={season ? p.seasons.indexOf(season) : undefined}
-        total={['Total', '', ...statCells(careerLine)]}
+        total={['Total', '', ...statCells(careerLine, keeper)]}
         onSelect={(i) => {
           const s = p.seasons[i]
           const k = s ? played.indexOf(s) : -1
@@ -316,7 +322,7 @@ export default function PlayerHistory({ p }: { p: PersonProfile }) {
             }
             className="min-w-0 flex-1"
           >
-            <SeasonTable byKind={season.byKind} />
+            <SeasonTable byKind={season.byKind} keeper={keeper} />
           </Panel>
           <Panel title="Rendimento" className="w-[400px] shrink-0">
             <div className="flex flex-1 items-center justify-center">

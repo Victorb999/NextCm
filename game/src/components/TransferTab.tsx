@@ -45,11 +45,14 @@ export function OfferButtons({
   const selling = offer.incoming && offer.status === 'confirm'
   const buying = offer.kind === 'contract' && offer.status === 'agreed' && offer.seller?.id !== offer.buyer.id
   const asking = selling || buying
-  const question = selling
-    ? `Vender ${offer.name} ao ${offer.buyer.shortName} por ${money(offer.fee)}?`
-    : offer.fee > 0
-      ? `Contratar ${offer.name} por ${money(offer.fee)}?`
-      : `Contratar ${offer.name} a custo zero?`
+  const lending = selling && offer.kind === 'loan'
+  const question = lending
+    ? `Emprestar ${offer.name} ao ${offer.buyer.shortName}?`
+    : selling
+      ? `Vender ${offer.name} ao ${offer.buyer.shortName} por ${money(offer.fee)}?`
+      : offer.fee > 0
+        ? `Contratar ${offer.name} por ${money(offer.fee)}?`
+        : `Contratar ${offer.name} a custo zero?`
   const done = async (o: OfferView) => {
     onChange(o)
     setError(null)
@@ -115,7 +118,7 @@ export function OfferButtons({
               className="flex h-12 shrink-0 items-center justify-center rounded
       bg-black/40 font-sans font-bold text-2xl text-white uppercase "
             >
-              Confirmar Proposta Transferência
+              {lending ? 'Confirmar Empréstimo' : 'Confirmar Proposta Transferência'}
             </div>
             <div className="mt-1.5 px-3 py-8 text-center font-title text-[19px] text-white rounded" style={{ background: GREEN_FIELD }}>
               {question}
