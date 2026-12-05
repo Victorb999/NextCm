@@ -377,7 +377,7 @@ impl Game {
             }
             if enough {
                 self.set_status(o.id, "agreed", Some(&deadline))?;
-                let terms = format!("{} por semana, prêmio de {}, {} ano(s)", money_text(t.wage), money_text(t.bonus), t.years);
+                let terms = format!("{} por semana, prêmio de {}, {}", money_text(t.wage), money_text(t.bonus), years_text(t.years));
                 if matches!(party, Party::Renewal) {
                     let body =
                         format!("{name} aceitou a sua proposta: {terms}.\n\nConfirme até {} para fechar o negócio.", cm_date(&deadline));
@@ -453,10 +453,10 @@ impl Game {
                     "recusou a proposta e pede"
                 };
                 let body = format!(
-                    "{name} {lead} {} por semana, um prêmio de {} e {} ano(s) de contrato.{demands}\n\nResponda até {}.",
+                    "{name} {lead} {} por semana, um prêmio de {} e {} de contrato.{demands}\n\nResponda até {}.",
                     money_text(w),
                     money_text(b),
-                    y,
+                    years_text(y),
                     cm_date(&deadline)
                 );
                 self.offer_news(fresh, next_id, format!("Contraproposta de {name}"), body, o.id);
@@ -505,10 +505,17 @@ impl Game {
     pub(super) fn answer_contract(&mut self, o: &Offer, key: &str) -> Result<()> {
         match (o.status.as_str(), key) {
             ("agreed" | "countered", "confirm" | "accept") => {
+                // O que o treinador confirmou, pelo tipo de contrato (antes de o fechar)
+                let what = match self.contract_party(o.person).map(|p| p.2) {
+                    Ok(Party::Renewal) => "confirmou a renovação",
+                    Ok(Party::Precontract) => "confirmou o pré-contrato",
+                    Ok(Party::Free(_)) => "confirmou a contratação",
+                    _ => "confirmou a transferência",
+                };
                 self.finalize_contract(o)?;
                 // À espera da janela, a notícia do acordo já diz tudo
                 if self.offer(o.id)?.status != "waiting" {
-                    self.note_action(o.id, if key == "confirm" { "confirmou a transferência" } else { "aceitou a contraproposta" });
+                    self.note_action(o.id, if key == "confirm" { what } else { "aceitou a contraproposta" });
                 }
             }
             ("pending" | "agreed" | "countered", "withdraw") => {
@@ -752,6 +759,11 @@ impl Game {
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?)
     }
+}
+
+/// "1 ano", "5 anos".
+fn years_text(y: i32) -> String {
+    if y == 1 { "1 ano".into() } else { format!("{y} anos") }
 }
 
 #[cfg(test)]

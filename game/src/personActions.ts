@@ -31,6 +31,8 @@ export function personActions({
           ? [
               ...(m?.canOffer ? [{ key: 'offer', label: 'Abordar Para Comprar' }] : []),
               ...(m?.canSendBack ? [{ key: 'sendBack', label: 'Devolver ao Clube' }] : []),
+              // Nos últimos 6 meses do contrato com o dono: pré-contrato
+              ...(person.canContract ? [{ key: 'contract', label: 'Propor Contrato' }] : []),
             ]
           : [
               ...(m?.canRenew ? [{ key: 'renew', label: 'Oferecer Novo Contrato' }] : []),

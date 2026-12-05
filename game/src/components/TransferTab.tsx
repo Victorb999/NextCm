@@ -95,7 +95,7 @@ export function OfferButtons({
         portal(
           <div className={actionsTarget ? 'flex gap-1' : 'mt-2 flex flex-wrap gap-1'}>
             {offer.actions
-              .filter((a) => !asking || a.key === 'confirm')
+              .filter((a) => !asking || a.key === 'confirm' || a.key === 'withdraw')
               .map((a) => (
                 <button
                   key={a.key}
