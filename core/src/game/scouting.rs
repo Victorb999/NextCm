@@ -443,6 +443,10 @@ mod tests {
         assert!(sale.lines.iter().any(|l| l.contains("a partir de uns") || l.contains("pelo menos uns")), "{:?}", sale.lines);
         assert!(sale.lines.iter().any(|l| l.contains("Flamengo")), "{:?}", sale.lines);
         assert!(card.sections.iter().filter_map(|s| s.stars).all(|n| (1..=5).contains(&n)));
+        // A Habilidade compara com o do elenco na mesma posição (função e lado) da Melhor Posição
+        let best = card.sections.iter().find(|s| s.title == "Melhor Posição").and_then(|s| s.value.clone()).unwrap().to_lowercase();
+        let skill = &card.sections.iter().find(|s| s.title == "Habilidade").unwrap().lines[0];
+        assert!(skill.contains(&format!(" {best}")), "{best}: {skill}");
         assert_eq!(g.budget_for(far).unwrap().1, None);
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);

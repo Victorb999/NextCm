@@ -243,12 +243,14 @@ impl Game {
 
         // Habilidade: contra o melhor do elenco na mesma função e contra a liga do clube
         let mut lines = Vec::new();
-        if let Some((_, role, _)) = main {
+        if let Some((_, role, side)) = main {
+            // A mesma função e o mesmo lado (o lateral-esquerdo contra o lateral-esquerdo)
+            let side_cond = side.map_or(String::new(), |s| format!("AND COALESCE(pl.{}, 0) >= ?3", POSITION_COLUMNS[s]));
             let rival: Option<(String, i32)> = conn
                 .query_row(
                     &format!(
                         "SELECT p.display_name, COALESCE(pl.current_ability, 1) FROM people p JOIN players pl ON pl.person_id = p.id
-                         WHERE p.club_id = ? AND p.is_player = 1 AND p.id <> ? AND COALESCE(pl.{}, 0) >= ?
+                         WHERE p.club_id = ?1 AND p.is_player = 1 AND p.id <> ?2 AND COALESCE(pl.{}, 0) >= ?3 {side_cond}
                          ORDER BY pl.current_ability DESC LIMIT 1",
                         POSITION_COLUMNS[role]
                     ),
@@ -256,7 +258,7 @@ impl Game {
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
-            let pos = position_name(role, None);
+            let pos = position_name(role, side);
             lines.push(match rival {
                 Some((who, ca)) => {
                     let d = seen - ca as f64;
