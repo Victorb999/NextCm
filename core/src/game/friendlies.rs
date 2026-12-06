@@ -289,6 +289,9 @@ impl Game {
                 return Err(Error::Invalid(format!("O {name} recusou o convite: já tem um jogo perto de {}.", cm_date(&g.date))));
             }
             if tour {
+                if games.iter().filter(|o| o.club == g.club).count() > 1 {
+                    return Err(Error::Invalid(format!("O {name} só joga uma vez na excursão: escolha outro clube.")));
+                }
                 let n: Option<i32> = self.world.conn.query_row("SELECT nation_id FROM clubs WHERE id = ?", [g.club], |r| r.get(0))?;
                 if nation.is_some_and(|x| Some(x) != n) {
                     return Err(Error::Invalid("Os jogos de uma excursão são todos no mesmo país.".into()));
@@ -568,6 +571,10 @@ mod tests {
         let b = free.iter().find(|d| date::parse(d).unwrap() - date::parse(&a).unwrap() >= GAP).unwrap().clone();
         let aussies = g.friendly_clubs(australia.id, &[a.clone(), b.clone()]).unwrap();
         assert!(aussies.len() >= 2);
+        // O mesmo clube em duas datas é recusado
+        let twice =
+            [FriendlyGame { date: a.clone(), club: aussies[0].club.id }, FriendlyGame { date: b.clone(), club: aussies[0].club.id }];
+        assert!(g.arrange_friendlies("tour", &twice).is_err());
         let tour = g
             .arrange_friendlies(
                 "tour",

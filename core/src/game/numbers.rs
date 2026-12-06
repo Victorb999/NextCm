@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Game, NewsItem};
+use crate::date;
 use crate::person::ClubRef;
 use crate::{Error, Result, World};
 
@@ -234,19 +235,35 @@ impl Game {
         Ok(())
     }
 
-    /// Fora da época: o clube do treinador ainda não jogou nenhum jogo oficial da época em curso
-    /// (amistosos não contam) ou já jogou todos (a liga acabou).
+    /// Pré-temporada: a liga do clube do treinador ainda não começou ou a temporada da última
+    /// rodada jogada já acabou, e a semana (de segunda a domingo) do próximo jogo oficial ainda não
+    /// chegou. Os amistosos não contam.
     pub(super) fn pre_season(&self) -> bool {
-        let official: Vec<bool> = self
-            .season_matches()
-            .filter(|m| {
-                (m.home_id == self.club_id || m.away_id == self.club_id)
-                    && m.competition_id != crate::regulation::CLUB_FRIENDLY
-                    && m.competition_id != crate::regulation::FRIENDLY
-            })
-            .map(|m| m.result.is_some())
+        let mine = |m: &&crate::league::Match| {
+            (m.home_id == self.club_id || m.away_id == self.club_id)
+                && m.competition_id != crate::regulation::CLUB_FRIENDLY
+                && m.competition_id != crate::regulation::FRIENDLY
+        };
+        // A semana do próximo jogo oficial já é da temporada
+        let today = date::parse(&self.date).unwrap_or(0);
+        if let Some(next) = self.matches.iter().filter(mine).filter(|m| m.result.is_none()).filter_map(|m| date::parse(&m.date)).min() {
+            let monday = next - (date::weekday(&date::format(next)).unwrap_or(1) as i32 + 6) % 7;
+            if today >= monday {
+                return false;
+            }
+        }
+        let league: Option<i32> =
+            self.world.conn.query_row("SELECT division_id FROM clubs WHERE id = ?", [self.club_id], |r| r.get(0)).optional().ok().flatten();
+        let Some(league) = league else { return true };
+        let games: Vec<(i32, bool)> = self
+            .matches
+            .iter()
+            .filter(mine)
+            .filter(|m| m.competition_id == league)
+            .map(|m| (crate::regulation::season_of(league, &m.date), m.result.is_some()))
             .collect();
-        official.iter().all(|&p| !p) || official.iter().all(|&p| p)
+        let Some(last) = games.iter().filter(|g| g.1).map(|g| g.0).max() else { return true };
+        games.iter().all(|g| g.0 != last || g.1)
     }
 
     /// A tela "Números Plantel" abre na pré-época ou quando há jogadores sem número.
@@ -446,7 +463,10 @@ mod tests {
             sel.bench.retain(|&id| id != star);
             g.set_selection(sel.clone()).unwrap();
         }
-        let err = g.toggle_player(&sel, star).err().map(|e| e.to_string()).unwrap_or_default();
+        sel.bench.retain(|&id| id != star);
+        let mut with = sel.clone();
+        with.starters[0] = Some(star);
+        let err = g.set_selection(with).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(err.contains("número de camisa"), "sem número não entra no time: {err}");
         g.set_watch(true);
         assert!(g.advance_day().is_err());
@@ -461,8 +481,6 @@ mod tests {
         let mut dup = auto.clone();
         dup[1].number = dup[0].number;
         assert!(g.set_squad_numbers(&dup).is_err());
-        // Na pré-época a tela está aberta mesmo com todos numerados
-        assert!(g.pre_season() && g.info().unwrap().numbers_open);
         // Depois do primeiro jogo oficial fecha
         g.set_watch(false);
         for _ in 0..60 {

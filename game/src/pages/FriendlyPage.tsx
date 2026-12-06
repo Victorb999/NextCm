@@ -51,8 +51,8 @@ export default function FriendlyPage({ mode }: { mode: Mode }) {
       (e) => setError(String(e)),
     )
   }, [step, nation, pickDate])
-  // Os clubes desta data (os de outra data ainda são da escolha anterior)
-  const clubs = found && found.date === pickDate ? found.list : null
+  // Os clubes desta data (os de outra data ainda são da escolha anterior), sem os já escolhidos
+  const clubs = found && found.date === pickDate ? found.list.filter((c) => !picks.includes(c.club.id)) : null
 
   const shownNations = useMemo(() => nations.filter((n) => !continent || n.continent === continent), [nations, continent])
   const pages = Math.max(1, Math.ceil(days.length / PAGE))
