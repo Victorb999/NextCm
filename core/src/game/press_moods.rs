@@ -62,6 +62,21 @@ fn names_text(names: &[String]) -> String {
     }
 }
 
+/// Contrataram alguém melhor para a posição: 40%, metade com profissionalismo ou calma (15+),
+/// 1,5 vezes com pouco (8 ou menos), 0,7 com determinação ou adaptabilidade (15+); no máximo 90%.
+pub(super) fn signed_chance(professionalism: i32, temperament: i32, determination: i32, adaptability: i32) -> f64 {
+    let f = |v: i32, low: f64, high: f64| {
+        if v >= 15 {
+            high
+        } else if v <= 8 {
+            low
+        } else {
+            1.0
+        }
+    };
+    (0.4 * f(professionalism, 1.5, 0.5) * f(temperament, 1.5, 0.5) * f(determination, 1.0, 0.7) * f(adaptability, 1.0, 0.7)).min(0.9)
+}
+
 impl Game {
     /// Linha, CA e reputação de um jogador.
     fn starter_of(&self, person: i32) -> Result<Option<Starter>> {
@@ -78,6 +93,39 @@ impl Game {
                 |r| Ok(Starter { id: r.get(0)?, role: r.get(1)?, ca: r.get(2)?, rep: r.get(3)? }),
             )
             .optional()?)
+    }
+
+    /// As posições (com lado) em que um jogador joga bem: "DC", "MAE", "GR"...
+    fn spots_of(&self, person: i32) -> Result<Vec<String>> {
+        let pos: [Option<i32>; 12] = self
+            .world
+            .conn
+            .prepare_cached(
+                "SELECT pos_goalkeeper, pos_sweeper, pos_defender, pos_defensive_midfielder, pos_midfielder, pos_attacking_midfielder,
+                    pos_attacker, pos_wing_back, pos_right_side, pos_left_side, pos_central, pos_free_role
+             FROM players WHERE person_id = ?",
+            )?
+            .query_row([person], |r| {
+                let mut pos = [None; 12];
+                for (i, slot) in pos.iter_mut().enumerate() {
+                    *slot = r.get(i)?;
+                }
+                Ok(pos)
+            })
+            .optional()?
+            .unwrap_or([None; 12]);
+        Ok(crate::search::position_tags(&pos).into_iter().map(|t| t.code).collect())
+    }
+
+    /// A chance de o titular ficar chateado com um contratado da posição dele (`signed_chance`).
+    fn signed_chance_of(&self, person: i32) -> Result<f64> {
+        let (pro, tem, det, ada): (i32, i32, i32, i32) = self.world.conn.query_row(
+            "SELECT COALESCE(professionalism, 10), COALESCE(temperament, 10), COALESCE(determination, 10), COALESCE(adaptability, 10)
+             FROM people WHERE id = ?",
+            [person],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        Ok(signed_chance(pro, tem, det, ada))
     }
 
     /// O onze do elenco do treinador.
@@ -294,8 +342,10 @@ impl Game {
         for (a, day) in arrivals {
             let Some(t) = self.starter_of(a)? else { continue };
             let name = self.person_name(a)?;
-            let mut upset = Vec::new();
-            for s in starters.iter().filter(|s| s.id != a && s.role == t.role) {
+            let spots = self.spots_of(a)?;
+            // O titular mais ameaçado: o do rumor, senão o de menos CA que joga na posição do novo
+            let mut threatened: Option<(bool, Starter)> = None;
+            for s in starters.iter().filter(|s| s.id != a) {
                 let rumoured: bool = self
                     .world
                     .conn
@@ -306,11 +356,16 @@ impl Game {
                     )
                     .optional()?
                     .is_some();
-                if rumoured || s.ca < t.ca || s.rep < t.rep {
+                if rumoured {
                     self.remove_unhappy(s.id, "replacement")?;
-                    if self.add_unhappy_with(s.id, "signed", Some(&name))? {
-                        upset.push(self.person_name(s.id)?);
-                    }
+                }
+                if (rumoured || (s.ca < t.ca && self.spots_of(s.id)?.iter().any(|x| spots.contains(x))))
+                    && threatened.is_none_or(|(r, c)| !r && (rumoured || s.ca < c.ca))
+                {
+                    threatened = Some((rumoured, *s));
+                }
+                if s.role != t.role {
+                    continue;
                 }
                 let denied_since = date::add_days(&day, -DENIED_DAYS).unwrap_or_default();
                 if self.log_since(s.id, "denied", &denied_since)? {
@@ -324,8 +379,48 @@ impl Game {
                     }
                 }
             }
-            if !upset.is_empty() {
-                news.push((format!("Chegada de {name} cai mal"), format!("{}: infeliz com a contratação de {name}.", names_text(&upset))));
+            if let Some((_, s)) = threatened {
+                let chance = self.signed_chance_of(s.id)?;
+                if uniform(&mut self.deal_rng(s.id, 0x5349_474E ^ a as u64)) < chance
+                    && self.add_unhappy_with(s.id, "signed", Some(&name))?
+                {
+                    let who = self.person_name(s.id)?;
+                    news.push((format!("Chegada de {name} cai mal"), format!("{who}: infeliz com a contratação de {name}.")));
+                }
+            }
+        }
+        // As saídas da semana abrem espaço: o contratado foi embora, ou saiu alguém da posição
+        // com pelo menos o CA de quem se queixava
+        let gone: Vec<i32> = self
+            .world
+            .conn
+            .prepare_cached("SELECT person_id FROM transfers WHERE from_club = ? AND date >= ? AND date < ? ORDER BY date, id")?
+            .query_map(params![club, week, self.date], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if !gone.is_empty() {
+            let upset: Vec<(i32, String)> = self
+                .world
+                .conn
+                .prepare_cached(
+                    "SELECT u.person_id, COALESCE(u.detail, '') FROM unhappy u JOIN people p ON p.id = u.person_id
+                     WHERE u.reason = 'signed' AND p.club_id = ? ORDER BY u.person_id",
+                )?
+                .query_map([club], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            for (p, newcomer) in upset {
+                let Some(me) = self.starter_of(p)? else { continue };
+                let mine = self.spots_of(p)?;
+                let mut freed = false;
+                for &g in &gone {
+                    let Some(o) = self.starter_of(g)? else { continue };
+                    if self.person_name(g)? == newcomer || (o.ca >= me.ca && self.spots_of(g)?.iter().any(|x| mine.contains(x))) {
+                        freed = true;
+                        break;
+                    }
+                }
+                if freed {
+                    self.remove_unhappy(p, "signed")?;
+                }
             }
         }
         // "Não está à venda" e depois na lista
@@ -495,6 +590,14 @@ mod tests {
     use super::*;
 
     const PALMEIRAS: i32 = 7568;
+
+    #[test]
+    fn signed_chance_by_personality() {
+        assert!((signed_chance(10, 10, 10, 10) - 0.4).abs() < 1e-9);
+        assert!((signed_chance(15, 15, 10, 10) - 0.1).abs() < 1e-9, "profissional e calmo");
+        assert!((signed_chance(5, 5, 10, 10) - 0.9).abs() < 1e-9, "esquentado e pouco profissional");
+        assert!((signed_chance(10, 10, 15, 15) - 0.196).abs() < 1e-9);
+    }
 
     #[test]
     fn press_moods_from_rumours_and_sales() {
