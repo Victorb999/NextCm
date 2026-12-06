@@ -710,7 +710,7 @@ impl Game {
     }
 
     fn draw_groups(&self, entrants: &[i32], size: usize, draw: GroupDraw, rng: &mut impl RngCore) -> Result<Vec<Vec<i32>>> {
-        let n_groups = (entrants.len() / size.max(2)).max(1);
+        let n_groups = groups_for(entrants.len(), size);
         let mut groups: Vec<Vec<i32>> = vec![Vec::new(); n_groups];
         match draw {
             GroupDraw::Snake => {
@@ -1261,9 +1261,23 @@ impl Game {
     }
 }
 
+/// Grupos de um sorteio: arredonda para cima, para nenhum passar de `size` (um grupo maior tinha
+/// mais rodadas do que as datas do regulamento).
+fn groups_for(entrants: usize, size: usize) -> usize {
+    entrants.div_ceil(size.max(2)).max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_never_exceed_the_size() {
+        assert_eq!(groups_for(48, 4), 12);
+        assert_eq!(groups_for(47, 4), 12);
+        assert_eq!(groups_for(49, 4), 13);
+        assert_eq!(groups_for(3, 4), 1);
+    }
 
     #[test]
     fn bracket_seeds() {
