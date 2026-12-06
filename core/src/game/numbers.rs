@@ -234,9 +234,19 @@ impl Game {
         Ok(())
     }
 
-    /// Pré-época: o clube do treinador ainda não jogou nenhum jogo oficial da época em curso.
+    /// Fora da época: o clube do treinador ainda não jogou nenhum jogo oficial da época em curso
+    /// (amistosos não contam) ou já jogou todos (a liga acabou).
     pub(super) fn pre_season(&self) -> bool {
-        !self.season_matches().any(|m| m.result.is_some() && (m.home_id == self.club_id || m.away_id == self.club_id))
+        let official: Vec<bool> = self
+            .season_matches()
+            .filter(|m| {
+                (m.home_id == self.club_id || m.away_id == self.club_id)
+                    && m.competition_id != crate::regulation::CLUB_FRIENDLY
+                    && m.competition_id != crate::regulation::FRIENDLY
+            })
+            .map(|m| m.result.is_some())
+            .collect();
+        official.iter().all(|&p| !p) || official.iter().all(|&p| p)
     }
 
     /// A tela "Números Plantel" abre na pré-época ou quando há jogadores sem número.
@@ -348,7 +358,11 @@ impl Game {
     /// treinador): a mensagem para rever os números.
     pub(super) fn numbers_news(&self, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
         let missing = squad_rows(&self.world, self.club_id)?.iter().filter(|r| r.1.is_none()).count();
-        let extra = if missing > 0 { format!(" {missing} jogadores ainda não têm número.") } else { String::new() };
+        let extra = match missing {
+            0 => String::new(),
+            1 => " 1 jogador ainda não tem número.".into(),
+            _ => format!(" {missing} jogadores ainda não têm número."),
+        };
         let mut n = self.news_item(
             *next_id,
             "message",
@@ -474,6 +488,12 @@ mod tests {
         let auto = g.auto_squad_numbers(&current).unwrap();
         g.set_squad_numbers(&auto).unwrap();
         assert!(!g.info().unwrap().numbers_open);
+        // Acabados todos os jogos oficiais da época, abre outra vez
+        let club = g.club_id;
+        for m in g.matches.iter_mut().filter(|m| m.home_id == club || m.away_id == club) {
+            m.result.get_or_insert((1, 0));
+        }
+        assert!(g.pre_season() && g.info().unwrap().numbers_open);
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }

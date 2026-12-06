@@ -1484,6 +1484,8 @@ impl Game {
             params![to, super::regen::PLAYER_JOB, self.date, until, wage, id],
         )?;
         self.world.conn.execute("DELETE FROM transfer_list WHERE person_id = ?", [id])?;
+        // As queixas eram com o clube antigo (contrato, papel, salário): chega sem nenhuma
+        self.world.conn.execute("DELETE FROM unhappy WHERE person_id = ?", [id])?;
         // As reservas são do clube que ele deixa: no novo começa no plantel principal
         self.squads.states.entry(id).or_default().reserve = false;
         // Mudou de vez: um empréstimo que tivesse acabou (senão voltava ao clube dono no fim dele)

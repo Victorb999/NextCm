@@ -972,7 +972,8 @@ impl Game {
         };
         let window = self.window_open_for(self.club_id)?;
         let blocked = self.blocked_until(person)?;
-        let busy = offer.is_some();
+        // Já assinou um pré-contrato com o treinador: nada a comprar
+        let busy = offer.is_some() || self.signed_precontract(person)?.is_some();
         let bored = if mine { None } else { self.past_rounds(person, "transfer")?.1 };
         let option = self.option_of(person)?;
         let mut note = None;
@@ -1082,8 +1083,15 @@ impl Game {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })
             .optional()?;
+        let signed = self.signed_precontract(person)?;
+        let arrives = f.expires.as_deref().and_then(|e| date::add_days(e, 1));
         let availability = match listing {
             _ if ghost => "Jogador de enchimento: não está no mercado".into(),
+            _ if signed.is_some() => format!(
+                "Pré-contrato com o {} (chega em {})",
+                self.club(signed.unwrap_or(0)).short_name,
+                arrives.as_deref().map_or(String::new(), cm_date)
+            ),
             _ if agreed.is_some() => {
                 let (to, fee, on) = agreed.as_ref().unwrap();
                 let what = if *fee == 0 { "Pré-contrato" } else { "Transferência acertada" };
@@ -2037,6 +2045,8 @@ Confirme até {}.",
                 return Err(Error::Invalid(format!("{name} já assinou um pré-contrato com o {}.", self.club(to).short_name)));
             }
             Party::Renewal
+        } else if let Some(to) = self.signed_precontract(person)? {
+            return Err(Error::Invalid(format!("{name} já assinou um pré-contrato com o {}.", self.club(to).short_name)));
         } else if let Some(d) = deal {
             if d.seller.is_some() { Party::Transfer(d) } else { Party::Free(Some(d)) }
         } else if f.is_free() {

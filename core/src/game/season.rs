@@ -1440,7 +1440,11 @@ mod tests {
         g.fill_squad(&mut squad).unwrap();
         assert_eq!(squad.players.iter().find(|p| p.id == gone).and_then(|p| p.info.as_deref()), Some("Trn"));
         g.date = crate::date::add_days(&ends, 1).unwrap();
+        g.add_unhappy(gone, "contract").unwrap();
         g.complete_agreements().unwrap();
+        // As queixas com o clube antigo ficam lá
+        let left: i32 = g.world.conn.query_row("SELECT COUNT(*) FROM unhappy WHERE person_id = ?", [gone], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
         let club: Option<i32> = g.world.conn.query_row("SELECT club_id FROM people WHERE id = ?", [gone], |r| r.get(0)).unwrap();
         assert_eq!(club, Some(to));
         // Um emprestado ao clube do treinador, no fim do contrato com o dono: pré-contrato
@@ -1450,6 +1454,17 @@ mod tests {
         g.world.conn.execute("UPDATE people SET club_id = 7568 WHERE id = ?", [lent]).unwrap();
         g.world.conn.execute("INSERT INTO loans (person_id, parent_id, until) VALUES (?, ?, ?)", params![lent, parent, ends]).unwrap();
         assert!(matches!(g.contract_party(lent).unwrap().2, super::super::deals::Party::Precontract));
+        // Assinado o pré-contrato: o perfil diz que chega e não há mais propostas a fazer
+        g.world
+            .conn
+            .execute(
+                "INSERT INTO offers (person_id, buyer, kind, status, fee, created) VALUES (?, 7568, 'contract', 'signed', 0, ?)",
+                params![lent, today],
+            )
+            .unwrap();
+        assert!(g.contract_party(lent).is_err());
+        let v = g.transfer_view(lent).unwrap();
+        assert!(v.availability.starts_with("Pré-contrato com o") && !v.can_offer && !v.can_send_back, "{}", v.availability);
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }

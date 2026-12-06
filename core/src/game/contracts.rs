@@ -759,6 +759,15 @@ impl Game {
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?)
     }
+
+    /// O clube do treinador com quem o jogador assinou um pré-contrato (ainda por chegar).
+    pub(super) fn signed_precontract(&self, person: i32) -> Result<Option<i32>> {
+        Ok(self
+            .world
+            .conn
+            .query_row("SELECT buyer FROM offers WHERE kind = 'contract' AND status = 'signed' AND person_id = ?", [person], |r| r.get(0))
+            .optional()?)
+    }
 }
 
 /// "1 ano", "5 anos".
