@@ -98,9 +98,9 @@ import type { TransferView } from './bindings/TransferView'
 
 export const inTauri = isTauri()
 
-/** Fora do app desktop (só em `npm run dev`), os comandos vão para a ponte HTTP
- * `cargo run -p nextcm-core --example dev_bridge`, via proxy do Vite. */
-export const hasBackend = inTauri || import.meta.env.DEV
+/** Fora do app desktop (`npm run dev`, ou o build `--mode bridge` do `scripts/web.ps1`), os
+ * comandos vão para a ponte HTTP `cargo run -p nextcm-core --example dev_bridge`, via proxy do Vite. */
+export const hasBackend = inTauri || import.meta.env.DEV || import.meta.env.MODE === 'bridge'
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {

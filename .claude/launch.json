@@ -87,6 +87,24 @@
       "env": {
         "NEXTCM_BRIDGE": "1431"
       }
+    },
+    {
+      "name": "game-preview-alt",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "game",
+        "run",
+        "preview",
+        "--",
+        "--port",
+        "5183",
+        "--strictPort"
+      ],
+      "port": 5183,
+      "env": {
+        "NEXTCM_BRIDGE": "1431"
+      }
     }
   ]
 }

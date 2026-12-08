@@ -181,7 +181,7 @@ impl Game {
                 age: super::season::age_on(born.as_deref(), born_year, &self.date),
                 value: self.world.market_value_of(id, &self.date)?,
                 stars,
-                injured: self.player_status(id).is_some_and(|s| s.injury.is_some()),
+                injured: self.squads.status(id).is_some_and(|s| s.injury.is_some()),
                 wanted: self.wanted(id)?,
                 lines,
                 sides,

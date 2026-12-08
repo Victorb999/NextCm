@@ -150,7 +150,7 @@ impl Game {
         let next = self.next_competition(id);
         for p in &mut c.players {
             p.ghost = self.is_ghost(p.id);
-            if let Some(st) = self.player_status(p.id) {
+            if let Some(st) = self.squads.status(p.id) {
                 p.condition = Some(st.condition);
                 p.injured = st.injury.is_some();
                 p.suspended = self.squads.state(p.id).suspended_in(next) > 0;

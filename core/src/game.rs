@@ -212,7 +212,7 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 86: os jogos seguidos fora da melhor posição (`player_state.offbest`), insatisfação.
 /// 87: as competições das sub-21 (459–461), 4.0 item 29.
 /// 88: os jogos seguidos fora de posição (`player_state.outpos`), insatisfação.
-pub const SAVE_VERSION: i32 = 88;
+pub const SAVE_VERSION: i32 = 89;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -277,6 +277,9 @@ CREATE INDEX player_matches_person ON player_matches (person_id, date);
 CREATE TABLE nicknames (person_id INTEGER PRIMARY KEY, nickname TEXT NOT NULL);
 CREATE TABLE notes (person_id INTEGER PRIMARY KEY, text TEXT NOT NULL);
 ";
+
+/// Os jogos de um clube (save 89): o onze das reservas e os recordes procuravam em todos.
+const PLAYER_MATCHES_CLUB_SCHEMA: &str = "CREATE INDEX IF NOT EXISTS player_matches_club ON player_matches (club, date);";
 
 /// Conferências de imprensa (save 26).
 const PRESS_SCHEMA: &str = "CREATE TABLE press (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, fixture INTEGER NOT NULL, date TEXT NOT NULL,
@@ -969,6 +972,7 @@ impl Game {
             tx.execute_batch(blocked_move::BLOCKED_SCHEMA)?;
             tx.execute_batch(squad_moods::OFFBEST_SCHEMA)?;
             tx.execute_batch(squad_moods::OUTPOS_SCHEMA)?;
+            tx.execute_batch(PLAYER_MATCHES_CLUB_SCHEMA)?;
             tx.execute_batch(internationals::U21_SCHEMA)?;
             // O saldo do 1.º dia: o do banco escalado, até uma parte das receitas
             let banks: Vec<(i32, i64, i32, Option<i32>)> = tx
@@ -1678,6 +1682,12 @@ impl Game {
             world.conn.execute_batch(squad_moods::OUTPOS_SCHEMA)?;
             world.conn.execute("UPDATE game SET version = 88", [])?;
             version = 88;
+        }
+        // Save 89: o índice dos jogos por clube
+        if version == 88 {
+            world.conn.execute_batch(PLAYER_MATCHES_CLUB_SCHEMA)?;
+            world.conn.execute("UPDATE game SET version = 89", [])?;
+            version = 89;
         }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
