@@ -544,7 +544,8 @@ impl Game {
         }
         let fee = if let Party::Transfer(d) = &party { d.deal_terms().budget_cost() } else { 0 };
         let kind = self.kind_of(self.club_id)?;
-        let from_expiry = matches!(party, Party::Renewal | Party::Precontract);
+        // A renovação conta os anos a partir de hoje (somar ao contrato atual empilhava anos)
+        let from_expiry = matches!(party, Party::Precontract);
         let until = self.contract_end(&f, from_expiry, t.years)?;
         match &party {
             Party::Renewal => {

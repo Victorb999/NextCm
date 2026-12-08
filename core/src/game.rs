@@ -1684,6 +1684,13 @@ impl Game {
                 "Jogo salvo numa versão diferente do NextCM (formato {version}, esperado {SAVE_VERSION})."
             )));
         }
+        // Renovações que somavam os anos ao contrato atual (saves de antes de 7/12): nenhum
+        // contrato passa de 5 temporadas a partir de hoje
+        world.conn.execute(
+            "UPDATE people SET contract_expires = ((SELECT CAST(substr(date, 1, 4) AS INTEGER) + 5 FROM game) || substr(contract_expires, 5))
+             WHERE is_player = 1 AND contract_expires > (SELECT (CAST(substr(date, 1, 4) AS INTEGER) + 5) || '-12-31' FROM game)",
+            [],
+        )?;
         // As selecções com o nome em português e a sub-21 à parte (saves de antes de 18/11)
         crate::nation_names::name_national_teams(&world.conn)?;
         // Empréstimos esquecidos: o jogador foi depois comprado ou contratado a custo zero (a

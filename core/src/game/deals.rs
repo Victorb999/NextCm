@@ -852,10 +852,10 @@ impl Game {
         Ok(Demand { wage, bonus: finance::round_money(wage as f64 * weeks), years })
     }
 
-    /// Fim de um contrato de `years` épocas: numa renovação conta a partir do fim do atual.
-    pub(super) fn contract_end(&self, f: &Facts, renewal: bool, years: i32) -> Result<String> {
+    /// Fim de um contrato de `years` épocas: num pré-contrato conta a partir do fim do atual.
+    pub(super) fn contract_end(&self, f: &Facts, precontract: bool, years: i32) -> Result<String> {
         let kind = self.kind_of(self.club_id)?;
-        let from = if renewal { f.expires.clone().filter(|e| e.as_str() > self.date.as_str()) } else { None };
+        let from = if precontract { f.expires.clone().filter(|e| e.as_str() > self.date.as_str()) } else { None };
         let start = from.and_then(|e| date::add_days(&e, 1)).unwrap_or_else(|| self.date.clone());
         Ok(contract_until(kind, &start, years))
     }
@@ -2088,7 +2088,7 @@ Confirme até {}.",
         let free = matches!(party, Party::Free(_) | Party::Precontract);
         let d = self.demand(person, &f, chosen, renewal, free)?;
         let (asks, suggested) = self.extras_demand(person, &f, d.wage)?;
-        let ends = (1..=5).map(|y| self.contract_end(&f, renewal || precontract, y)).collect::<Result<Vec<_>>>()?;
+        let ends = (1..=5).map(|y| self.contract_end(&f, precontract, y)).collect::<Result<Vec<_>>>()?;
         let fee = if let Party::Transfer(o) = &party { o.fee } else { 0 };
         Ok(ContractTerms {
             person_id: person,
@@ -3555,6 +3555,8 @@ Palmeiras fez uma nova proposta."
         let before = g.facts(other).unwrap().unwrap().expires;
         let t = g.contract_terms(other, None).unwrap();
         assert!(t.wage > calm, "quem quer sair pede mais: {} {calm}", t.wage);
+        // Os anos contam de hoje, não se somam ao contrato atual
+        assert!(t.ends[0] <= date::add_days(&g.date, 366).unwrap(), "{:?}", t.ends);
         // Os limites são por função: a que ele espera passa; uma função menor (mais cara) pode não passar
         assert!(t.renewal && t.roles.iter().any(|r| r.key == t.expected_role && r.allowed));
         assert!(t.roles.iter().all(|r| r.max_wage.is_some()));
@@ -3568,7 +3570,7 @@ Palmeiras fez uma nova proposta."
         assert_eq!(g.answer_offer(offer.id, "confirm", None).unwrap().status, "done");
         assert!(!g.wants_out(other).unwrap());
         let after = g.facts(other).unwrap().unwrap();
-        assert!(after.expires > before && after.wage == wage);
+        assert_eq!(after.wage, wage);
         assert_eq!(after.expires.as_deref(), Some(t.ends[t.years as usize - 1].as_str()));
         // Chega sem número: a mensagem leva à tela Números Plantel
         assert!(g.news.iter().any(|n| n.title.starts_with("Número de camisa") && n.link.as_deref() == Some("squadNumbers")));
