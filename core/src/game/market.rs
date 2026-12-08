@@ -153,6 +153,8 @@ struct Listing {
     years_left: f64,
     club_rep: i32,
     league_rep: i32,
+    /// Reputação mundial (0–200): as estrelas não descem (`personality::move_steps_down`).
+    fame: i32,
     /// Chegou ao clube há menos de [`SETTLE_DAYS`] dias: não é vendido.
     recent: bool,
     ambition: f64,
@@ -425,7 +427,7 @@ impl Game {
     fn market_index(&self) -> Result<Vec<Listing>> {
         let today = self.date.clone();
         let today_days = date::parse(&today).unwrap_or(0);
-        type Row = (i32, Option<i32>, i32, i32, [i32; 4], Option<String>, Option<i32>, i32, i64, Option<String>, [i32; 2], [i32; 4]);
+        type Row = (i32, Option<i32>, i32, i32, [i32; 4], Option<String>, Option<i32>, i32, i64, Option<String>, [i32; 3], [i32; 4]);
         let rows: Vec<Row> = self
             .world
             .conn
@@ -436,7 +438,7 @@ impl Game {
                         MAX(COALESCE(pl.pos_defensive_midfielder, 1), COALESCE(pl.pos_midfielder, 1), COALESCE(pl.pos_attacking_midfielder, 1)),
                         COALESCE(pl.pos_attacker, 1),
                         p.birth_date, p.birth_year, COALESCE(pl.current_reputation, 0), COALESCE(p.wage, 0), p.contract_expires,
-                        COALESCE(c.reputation, 0), COALESCE(k.reputation, 5), COALESCE(p.ambition, 10), COALESCE(p.loyalty, 10),
+                        COALESCE(c.reputation, 0), COALESCE(k.reputation, 5), COALESCE(pl.world_reputation, 0), COALESCE(p.ambition, 10), COALESCE(p.loyalty, 10),
                         COALESCE(cn.continent_id, -1), COALESCE(p.nation_id, -1)
                  FROM players pl JOIN people p ON p.id = pl.person_id
                  LEFT JOIN clubs c ON c.id = p.club_id LEFT JOIN competitions k ON k.id = c.division_id
@@ -457,8 +459,8 @@ impl Game {
                     r.get(10)?,
                     r.get(11)?,
                     r.get(12)?,
-                    [r.get(13)?, r.get(14)?],
-                    [r.get(15)?, r.get(16)?, r.get(17)?, r.get(18)?],
+                    [r.get(13)?, r.get(14)?, r.get(15)?],
+                    [r.get(16)?, r.get(17)?, r.get(18)?, r.get(19)?],
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -489,7 +491,7 @@ impl Game {
                     rep,
                     wage,
                     expires,
-                    [club_rep, league_rep],
+                    [club_rep, league_rep, fame],
                     [ambition, loyalty, continent, nation],
                 )| Listing {
                     id,
@@ -503,6 +505,7 @@ impl Game {
                     years_left: expires.as_deref().and_then(date::parse).map_or(0.0, |e| (e - today_days) as f64 / 365.25),
                     club_rep,
                     league_rep,
+                    fame,
                     recent: recent.contains(&id),
                     ambition: ambition as f64,
                     loyalty: loyalty as f64,
@@ -1122,6 +1125,9 @@ impl Game {
                     age: l.age,
                     plays_now: market.key.contains(&l.id),
                     plays_there: market.squad(club).filter(|x| x.ca > l.ca).take(11).count() < 11,
+                    fame: l.fame,
+                    to_rep: b.rep,
+                    free: market.listed.contains(&l.id) || market.requested.contains(&l.id),
                 };
                 if personality::move_steps_down(&m) {
                     continue;
@@ -1336,6 +1342,9 @@ impl Game {
                     age: player.age,
                     plays_now: market.key.contains(&player.id),
                     plays_there: market.squad(b).filter(|x| x.ca > player.ca).take(11).count() < 11,
+                    // O clube quer emprestá-lo: não conta como estrela
+                    free: true,
+                    ..Default::default()
                 };
                 if personality::loan_refusal(&m).is_none() {
                     fits.push((tier, b, kind));
@@ -1752,6 +1761,7 @@ mod tests {
             years_left: 2.0,
             club_rep: 0,
             league_rep: 10,
+            fame: 0,
             ambition: 10.0,
             loyalty: 10.0,
             continent: 0,

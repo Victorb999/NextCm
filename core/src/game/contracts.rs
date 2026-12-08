@@ -32,6 +32,9 @@ const RIVAL_CA: (f64, f64) = (90.0, 80.0);
 const RIVAL_MAX: f64 = 0.6;
 const RIVAL_REP: i32 = 2000;
 const REP_WEIGHT: f64 = 0.08;
+/// Numa compra, a rival só aparece para quem tem esta reputação mundial ou mais: de 20% das
+/// vezes até `RIVAL_MAX` com fama 200.
+const STAR_RIVAL: (i32, f64) = (170, 0.2);
 
 /// O salário pode descer até isto do pedido, se o prémio e os extras compensarem.
 const WAGE_FLOOR: f64 = 0.75;
@@ -177,7 +180,12 @@ impl Game {
             Some(format!("{name} não quer jogar no {club}."))
         } else if let (Party::Transfer(_), Some(club)) = (&party, f.club)
             && !favourite
-            && personality::move_steps_down(&self.player_move(person, f.ca, f.age, f.ambition, club, self.club_id)?)
+            && personality::move_steps_down(&{
+                let mut m = self.player_move(person, f.ca, f.age, f.ambition, club, self.club_id)?;
+                // Uma proposta muito boa (o dobro do salário) também faz a estrela descer
+                m.free |= f.wage > 0 && wage >= 2 * f.wage;
+                m
+            })
         {
             Some(format!("{name} não tem interesse em ir para um clube menor."))
         } else if let (Party::Transfer(_), Some(club)) = (&party, f.club)
@@ -209,7 +217,12 @@ impl Game {
             self.set_status(old.id, "withdrawn", None)?;
         }
         // Um livre ou um jogador em fim de contrato pode ter outras propostas: demora mais a decidir
-        let rival = if matches!(party, Party::Free(_) | Party::Precontract) { self.rival_bid(person, &f, role_i)? } else { None };
+        // Uma estrela que o treinador quer comprar pode ter a proposta de um clube maior (pedido de 8/12)
+        let rival = match &party {
+            Party::Free(_) | Party::Precontract => self.rival_bid(person, &f, role_i, false)?,
+            Party::Transfer(_) => self.rival_bid(person, &f, role_i, true)?,
+            Party::Renewal => None,
+        };
         let days = match rival {
             Some(_) => 2 + (person.unsigned_abs() + date::parse(&self.date).unwrap_or(0) as u32) % 4,
             None => 1,
@@ -279,15 +292,29 @@ impl Game {
 
     /// A proposta de outro clube a um livre ou a um jogador em fim de contrato (fixa pela seed,
     /// pelo jogador e pelo dia): um clube gerido de reputação parecida, com um salário perto do
-    /// que ele pede.
-    fn rival_bid(&self, person: i32, f: &Facts, role: usize) -> Result<Option<(i32, i64)>> {
+    /// que ele pede. Numa compra (`transfer`), só para as estrelas e só de um clube maior.
+    fn rival_bid(&self, person: i32, f: &Facts, role: usize, transfer: bool) -> Result<Option<(i32, i64)>> {
         let day = date::parse(&self.date).unwrap_or(0) as u64;
         let mut rng = ChaCha8Rng::seed_from_u64((self.seed as u64) ^ (person as u64).wrapping_mul(0x9E37_79B9) ^ (day << 32) ^ 0x0417_A001);
-        let chance = ((f.ca as f64 - RIVAL_CA.0) / RIVAL_CA.1).clamp(0.0, RIVAL_MAX);
+        let chance = if transfer {
+            let fame: i32 = self
+                .world
+                .conn
+                .query_row("SELECT COALESCE(world_reputation, 0) FROM players WHERE person_id = ?", [person], |r| r.get(0))
+                .unwrap_or(0);
+            if fame < STAR_RIVAL.0 {
+                0.0
+            } else {
+                STAR_RIVAL.1 + (RIVAL_MAX - STAR_RIVAL.1) * (fame - STAR_RIVAL.0) as f64 / (200 - STAR_RIVAL.0) as f64
+            }
+        } else {
+            ((f.ca as f64 - RIVAL_CA.0) / RIVAL_CA.1).clamp(0.0, RIVAL_MAX)
+        };
         if uniform(&mut rng) >= chance {
             return Ok(None);
         }
         let my_rep = self.club_rep(self.club_id)?;
+        let (lo, hi) = if transfer { (my_rep + 1, my_rep + RIVAL_REP) } else { (my_rep - RIVAL_REP, my_rep + RIVAL_REP) };
         let clubs: Vec<i32> = self
             .world
             .conn
@@ -295,16 +322,16 @@ impl Game {
                 "SELECT id FROM clubs WHERE division_id IN ({}) AND id <> ? AND COALESCE(reputation, 0) BETWEEN ? AND ? ORDER BY id",
                 self.managed_ids()
             ))?
-            .query_map(params![self.club_id, my_rep - RIVAL_REP, my_rep + RIVAL_REP], |r| r.get(0))?
+            .query_map(params![self.club_id, lo, hi], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         if clubs.is_empty() || f.club.is_some_and(|c| clubs.len() == 1 && clubs[0] == c) {
             return Ok(None);
         }
         let club = clubs[(rng.next_u64() % clubs.len() as u64) as usize];
-        if Some(club) == f.club {
+        if Some(club) == f.club || (transfer && !self.window_open_for(club)?) {
             return Ok(None);
         }
-        let d = self.demand(person, f, role, false, true)?;
+        let d = self.demand(person, f, role, false, !transfer)?;
         Ok(Some((club, round_wage(d.wage as f64 * (0.95 + 0.3 * uniform(&mut rng))))))
     }
 
@@ -492,6 +519,16 @@ impl Game {
                 .conn
                 .execute("INSERT OR REPLACE INTO talks (person_id, tries, blocked_until) VALUES (?, 0, ?)", params![o.person, until])?;
             format!("{name} preferiu a proposta do {club} e não vai assinar conosco.")
+        } else if let Party::Transfer(deal) = party {
+            // O clube dele vende-o à rival pelo mesmo valor
+            let kind = self.kind_of(rival)?;
+            self.execute_move(o.person, deal.seller, Some(rival), deal.fee, rival_wage, t.years, "transfer", kind)?;
+            let seller = deal.seller.map(|s| self.club(s).short_name).unwrap_or_default();
+            format!(
+                "{name} preferiu a proposta do {club} ({} por semana). O {seller} o vendeu para eles por {}.",
+                money_text(rival_wage),
+                money_text(deal.fee)
+            )
         } else {
             let kind = self.kind_of(rival)?;
             self.execute_move(o.person, None, Some(rival), 0, rival_wage, t.years, "free", kind)?;

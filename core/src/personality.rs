@@ -86,22 +86,24 @@ pub fn step_down(ambition: f64) -> i32 {
     STEP_DOWN + ((AMBITION_MID - ambition.clamp(1.0, 20.0)) * 120.0) as i32
 }
 
-/// Ir do clube com o peso `from` para o com `to` é descer demais para este jogador. O peso é a
-/// reputação mais o bónus das continentais (`Game::club_pull`): do City, na Liga dos Campeões,
-/// para o United fora da Europa desce-se; para outro clube da Liga dos Campeões, não.
-pub fn steps_down(from: i32, to: i32, ambition: f64) -> bool {
-    from > to + step_down(ambition)
-}
-
 /// Folga no [`step_down`] de quem vai ser titular no clube novo sem o ser no dele (4.0, item 20):
 /// o jovem no banco de um grande aceita um clube menor onde joga; até aos 23 anos, mais ainda.
 pub const PLAY_SLACK: i32 = 1500;
 pub const YOUNG_SLACK: i32 = 1000;
 pub const YOUNG_AGE: i32 = 23;
 
+/// As estrelas (pedido de 8/12): a margem para descer encolhe com a reputação mundial, de
+/// `FAME_FROM` (inteira) até 200 (5% dela); de `ELITE_FAME` para cima, só um clube de reputação
+/// `ELITE_REP` ou mais, se for descer. Quem sai à vontade (à venda, insatisfeito, 31+ anos, o
+/// dobro do salário) fica com as regras de todos.
+pub const FAME_FROM: i32 = 140;
+pub const ELITE_FAME: i32 = 180;
+pub const ELITE_REP: i32 = 9000;
+pub const VETERAN_AGE: i32 = 31;
+
 /// Uma mudança de clube vista pelo jogador: os pesos dos clubes (`Game::club_pull`, com a
 /// cidade já somada ao de destino) e se joga num e no outro.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Move {
     pub from: i32,
     pub to: i32,
@@ -111,12 +113,27 @@ pub struct Move {
     pub plays_now: bool,
     /// Seria dos 11 melhores do plantel novo.
     pub plays_there: bool,
+    /// Reputação mundial do jogador (0–200) e a reputação do clube de destino (sem bónus).
+    pub fame: i32,
+    pub to_rep: i32,
+    /// Sai à vontade: à venda, insatisfeito ou com uma proposta muito boa.
+    pub free: bool,
 }
 
-/// [`steps_down`] com a folga de quem passa a jogar.
+/// Ir do clube com o peso `from` para o com `to` é descer demais para este jogador. O peso é a
+/// reputação mais o bónus das continentais (`Game::club_pull`): do City, na Liga dos Campeões,
+/// para o United fora da Europa desce-se; para outro clube da Liga dos Campeões, não. Com a
+/// folga de quem passa a jogar e o aperto das estrelas.
 pub fn move_steps_down(m: &Move) -> bool {
+    // Pela fama, titular ou não: o reserva mediano de um grande tem pouca e desce como todos
+    let star = !m.free && m.age < VETERAN_AGE;
+    if star && m.fame >= ELITE_FAME && m.to_rep < ELITE_REP && m.from > m.to {
+        return true;
+    }
+    let fame = if star { ((m.fame - FAME_FROM) as f64 / (200 - FAME_FROM) as f64).clamp(0.0, 1.0) } else { 0.0 };
+    let margin = (step_down(m.ambition) as f64 * (1.0 - 0.95 * fame)) as i32;
     let slack = if m.plays_there && !m.plays_now { PLAY_SLACK + if m.age <= YOUNG_AGE { YOUNG_SLACK } else { 0 } } else { 0 };
-    steps_down(m.from, m.to + slack, m.ambition)
+    m.from > m.to + slack + margin
 }
 
 /// Porque um jogador recusa ir emprestado.
@@ -316,7 +333,29 @@ mod tests {
     use super::*;
 
     fn bench_kid() -> Move {
-        Move { from: 9000, to: 5500, ambition: 12.0, age: 20, plays_now: false, plays_there: true }
+        Move { from: 9000, to: 5500, ambition: 12.0, age: 20, plays_now: false, plays_there: true, ..Default::default() }
+    }
+
+    #[test]
+    fn stars_only_step_down_when_free() {
+        // Titular de fama 200, do Real (10000 + Champions) para a Roma (7500 + Champions), 2500 abaixo
+        let star =
+            Move { from: 11_500, to: 10_500, ambition: 12.0, age: 26, plays_now: true, fame: 200, to_rep: 9000, ..Default::default() };
+        // A margem quase zero: 1000 abaixo já é descer (um jogador comum aceitava)
+        assert!(move_steps_down(&star));
+        assert!(!move_steps_down(&Move { fame: 100, ..star }));
+        // A elite: abaixo de 9000 não vai, mesmo com o clube a pesar o mesmo
+        // A elite: fama 180 aceita descer 550; 300 abaixo passa, mas num clube abaixo de 9000 não
+        let elite = Move { fame: 180, to: 11_200, ..star };
+        assert!(!move_steps_down(&elite));
+        assert!(move_steps_down(&Move { to_rep: 7500, ..elite }));
+        // À venda, insatisfeito ou veterano: as regras de todos
+        assert!(!move_steps_down(&Move { free: true, to_rep: 7500, ..star }));
+        assert!(!move_steps_down(&Move { age: 31, to_rep: 7500, ..star }));
+        // O reserva famoso também não vai para fora da elite; o reserva mediano vai para jogar
+        let bench = Move { plays_now: false, plays_there: true, ..star };
+        assert!(move_steps_down(&Move { to_rep: 7500, ..bench }));
+        assert!(!move_steps_down(&Move { fame: 120, to: 8500, to_rep: 7500, ..bench }));
     }
 
     #[test]
@@ -403,6 +442,8 @@ mod tests {
         use crate::league::CHAMPIONS_LEAGUE;
         // O Enzo (Ambição 13) do City (10 000, Liga dos Campeões) para o United (8 500, fora da Europa)
         let city = 10_000 + continental_pull(CHAMPIONS_LEAGUE);
+        // Um jogador sem fama (a margem inteira)
+        let steps_down = |from: i32, to: i32, ambition: f64| move_steps_down(&Move { from, to, ambition, age: 25, ..Default::default() });
         assert!(steps_down(city, 8_500, 13.0));
         // Para um clube de 9 000 também na Liga dos Campeões, não
         assert!(!steps_down(city, 9_000 + continental_pull(CHAMPIONS_LEAGUE), 13.0));

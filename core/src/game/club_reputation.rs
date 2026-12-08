@@ -26,8 +26,9 @@ const RUNNER_UP: f64 = 0.35;
 const SUPER_CUP: f64 = 0.2;
 /// O que volta para a reputação de partida em cada temporada.
 const DRIFT: f64 = 0.05;
-/// A maior mudança numa temporada.
+/// A maior queda e a maior subida numa temporada (pedido de 8/12: um clube leva anos a virar gigante).
 const MAX_STEP: f64 = 700.0;
+const MAX_RISE: f64 = 350.0;
 const MAX_REP: f64 = 10_000.0;
 
 /// O prémio de um título: a liga pela reputação dela, a copa menos, a continental pelo quadrado.
@@ -42,7 +43,7 @@ fn title_points(rep: f64, national: bool, league: bool) -> f64 {
 /// A mudança amortecida: perto do máximo sobe-se devagar, perto do zero desce-se devagar.
 fn damped(rep: f64, delta: f64) -> f64 {
     let d = if delta > 0.0 { delta * ((MAX_REP - rep) / 3000.0).clamp(0.1, 1.0) } else { delta * (rep / 3000.0).clamp(0.2, 1.0) };
-    d.clamp(-MAX_STEP, MAX_STEP)
+    d.clamp(-MAX_STEP, MAX_RISE)
 }
 
 impl Game {
@@ -204,7 +205,8 @@ mod tests {
         assert!(title_points(17.0, true, true) > title_points(11.0, true, false));
         // Perto do máximo sobe-se pouco; a mudança tem teto
         assert!(damped(9700.0, 500.0) < damped(5000.0, 500.0));
-        assert_eq!(damped(2000.0, 5000.0), MAX_STEP);
+        assert_eq!(damped(2000.0, 5000.0), MAX_RISE);
+        assert_eq!(damped(5000.0, -5000.0), -MAX_STEP);
         assert!(damped(300.0, -500.0) > -500.0);
     }
 }

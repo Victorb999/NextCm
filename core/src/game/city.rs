@@ -204,6 +204,16 @@ impl Game {
 
     /// A mudança do jogador do `from` para o `to`, como ele a vê.
     pub(super) fn player_move(&self, person: i32, ca: i32, age: i32, ambition: f64, from: i32, to: i32) -> Result<personality::Move> {
+        // Sai à vontade: na lista de transferências (do clube ou a pedido) ou insatisfeito
+        let listed: bool =
+            self.world
+                .conn
+                .query_row("SELECT COUNT(*) > 0 FROM transfer_list WHERE person_id = ? AND transfer = 1", [person], |r| r.get(0))?;
+        let fame: i32 = self
+            .world
+            .conn
+            .query_row("SELECT COALESCE(world_reputation, 0) FROM players WHERE person_id = ?", [person], |r| r.get(0))
+            .unwrap_or(0);
         Ok(personality::Move {
             from: self.club_pull(from)?,
             to: self.move_pull(person, to)?,
@@ -211,6 +221,9 @@ impl Game {
             age,
             plays_now: self.plays_at(person, ca, from)?,
             plays_there: self.plays_at(person, ca, to)?,
+            fame,
+            to_rep: self.club_rep(to)?,
+            free: listed || self.wants_out(person)?,
         })
     }
 }
