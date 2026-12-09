@@ -412,8 +412,11 @@ mod tests {
             g.match_moods(FLAMENGO, &[line(star, 14)], "Santos").unwrap();
         }
         assert!(has(&g, star, "club_best_position"));
-        g.match_moods(FLAMENGO, &[line(star, 20)], "Santos").unwrap();
+        // Entrar do banco na posição dele também zera a sequência
+        g.match_moods(FLAMENGO, &[crate::live::PlayerLine { sub: true, on: 60, ..line(star, 20) }], "Santos").unwrap();
         assert!(!has(&g, star, "club_best_position"));
+        g.match_moods(FLAMENGO, &[line(star, 14)], "Santos").unwrap();
+        assert!(!has(&g, star, "club_best_position"), "um jogo fora não basta");
 
         // Mudar de clube leva os motivos
         g.world

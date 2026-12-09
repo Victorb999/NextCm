@@ -453,11 +453,15 @@ impl Game {
             .collect::<rusqlite::Result<_>>()?;
         let mut away = 0;
         let mut ages = Vec::new();
-        for l in lines.iter().filter(|l| !l.sub && mine.contains(&l.id)) {
+        // Quem entrou do banco também conta para a posição (senão a sequência ficava congelada
+        // em quem só entra a meio, e um jogo fora dela meses depois já fazia a queixa)
+        for l in lines.iter().filter(|l| mine.contains(&l.id)) {
             let (ambition, temperament, age, best) = self.match_traits(l.id)?;
-            ages.push((l.id, age));
+            if !l.sub {
+                ages.push((l.id, age));
+            }
             let early = l.off.is_some_and(|m| m < SUBBED_BEFORE) && !l.injured && !l.red;
-            let starter = mine.iter().position(|&id| id == l.id).is_some_and(|r| r < 11);
+            let starter = !l.sub && mine.iter().position(|&id| id == l.id).is_some_and(|r| r < 11);
             if early
                 && starter
                 && l.rating >= SUBBED_RATING
@@ -482,7 +486,7 @@ impl Game {
             s.offbest = if off { s.offbest + 1 } else { 0 };
             let games = s.offbest;
             self.set_unhappy(l.id, "club_best_position", games >= super::squad_moods::OFF_BEST_GAMES)?;
-            away += usize::from(off || l.fit < POSITION_BAD);
+            away += usize::from(!l.sub && (off || l.fit < POSITION_BAD));
         }
         // Muitos titulares fora da melhor posição: os veteranos acham que o time renderia mais
         let wasted = away >= super::squad_moods::WASTED_STARTERS;
