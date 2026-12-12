@@ -110,6 +110,10 @@ session_command!(continue_step(idle: i32) -> ContinueStep);
 session_command!(league_table(id: i32) -> Vec<StandingRow>);
 session_command!(list_fixtures(id: i32) -> Vec<Fixture>);
 session_command!(competition_stages(id: i32) -> Vec<StageView>);
+session_command!(stage_table_view(id: i32, stage: i32, view: String) -> Vec<StandingRow>);
+session_command!(competition_rules(id: i32) -> Vec<nextcm_core::RuleSection>);
+session_command!(game_details() -> nextcm_core::GameDetails);
+session_command!(manager_profile() -> nextcm_core::ManagerProfile);
 session_command!(club_finances(id: i32) -> ClubFinances);
 session_command!(club_transfers(id: i32) -> Vec<TransferItem>);
 session_command!(recall_loan(id: i32) -> String);
@@ -378,6 +382,10 @@ pub fn run() {
             league_table,
             list_fixtures,
             competition_stages,
+            stage_table_view,
+            competition_rules,
+            game_details,
+            manager_profile,
             club_finances,
             club_transfers,
             recall_loan,

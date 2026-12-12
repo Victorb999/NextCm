@@ -182,6 +182,12 @@ pub fn round_robin(
 /// Classificação dos jogos já disputados. Desempate como no Brasileirão: pontos,
 /// vitórias, saldo, golos marcados; depois o nome.
 pub fn standings(matches: &[Match], clubs: &[ClubRef]) -> Vec<StandingRow> {
+    standings_by(matches, clubs, |_, _| true)
+}
+
+/// Como [`standings`], contando só os jogos de cada clube que `keep(jogo, clube)` aceita (as
+/// Vistas da Classificação: casa, fora, os últimos 5).
+pub fn standings_by(matches: &[Match], clubs: &[ClubRef], keep: impl Fn(&Match, i32) -> bool) -> Vec<StandingRow> {
     let mut rows: Vec<StandingRow> = clubs
         .iter()
         .map(|c| StandingRow {
@@ -205,6 +211,9 @@ pub fn standings(matches: &[Match], clubs: &[ClubRef]) -> Vec<StandingRow> {
         let (hg, ag) = m.result.unwrap();
         let (hg, ag) = (hg as i32, ag as i32);
         for (team, gf, ga) in [(m.home_id, hg, ag), (m.away_id, ag, hg)] {
+            if !keep(m, team) {
+                continue;
+            }
             let Some(i) = idx(team) else { continue };
             let r = &mut rows[i];
             r.played += 1;
@@ -301,5 +310,9 @@ mod tests {
         assert_eq!((t[0].played, t[0].won, t[0].drawn, t[0].goals_for, t[0].goals_against, t[0].points), (2, 1, 1, 3, 1, 4));
         assert_eq!(t[0].form, "VE");
         assert_eq!(t[1].form, "DV");
+        // Só em casa: A ganhou do B por 2-0, B ganhou do C por 3-0 (mais saldo), C empatou com o A
+        let home = standings_by(&ms, &clubs, |m, team| m.home_id == team);
+        let pts: Vec<_> = home.iter().map(|r| (r.club.short_name.as_str(), r.played, r.points)).collect();
+        assert_eq!(pts, [("B", 1, 3), ("A", 1, 3), ("C", 1, 1)]);
     }
 }

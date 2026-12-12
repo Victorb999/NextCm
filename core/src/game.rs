@@ -39,6 +39,7 @@ mod discipline;
 mod fair_play;
 mod finances;
 mod friendlies;
+mod game_details;
 mod holiday;
 mod honours;
 mod hosts;
@@ -50,6 +51,7 @@ mod leagues;
 mod lineup_check;
 mod manager_career;
 mod manager_contract;
+mod manager_profile;
 mod manager_table;
 mod market;
 mod market_view;
@@ -75,6 +77,7 @@ mod reserve_report;
 mod reserves;
 mod result_press;
 mod retirement;
+mod rules;
 mod rumours;
 mod scout_card;
 mod scout_reports;
@@ -117,12 +120,14 @@ pub(crate) use contract_extras::extras_of;
 pub use deals::{ContractReply, ContractTerms, ExchangeCandidate, OfferAction, OfferView, RoleOption, SquadRoleView, TransferView};
 pub use discipline::DisciplineOptions;
 pub use friendlies::{FriendlyClub, FriendlyDay, FriendlyGame, FriendlyInvite, TourNation};
+pub use game_details::GameDetails;
 pub use holiday::{HolidayGame, HolidayPlan, HolidaySales, HolidayView};
 pub use honours::{HonourAward, HonourRow, HonoursBoard};
 pub use jobs::{JobNation, JobRow, JobsView};
 pub use leagues::{LeagueChoice, LeagueMode, LeagueNation, league_nations};
 pub use lineup_check::LineupCheck;
 pub use manager_career::{CareerClub, ManagerStats};
+pub use manager_profile::{ManagerProfile, NationKnowledge};
 pub use manager_table::{ManagerRow, ManagersTable};
 pub use market::TransferItem;
 pub use market_view::WorldTransfers;
@@ -137,6 +142,7 @@ pub use personal_info::PersonalInfo;
 pub use player_record::MatchSheet;
 pub use press::{PressQuestion, PressView};
 pub use reserve_matches::{ReserveLineup, ReserveSpot};
+pub use rules::RuleSection;
 pub use scout_card::ScoutCard;
 pub use scout_tasks::{ScoutFind, ScoutList};
 pub use season::DivisionStats;
@@ -212,7 +218,9 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 86: os jogos seguidos fora da melhor posição (`player_state.offbest`), insatisfação.
 /// 87: as competições das sub-21 (459–461), 4.0 item 29.
 /// 88: os jogos seguidos fora de posição (`player_state.outpos`), insatisfação.
-pub const SAVE_VERSION: i32 = 89;
+/// 89: o índice dos jogos de cada clube (`player_matches_club`).
+/// 90: o tempo de jogo (`game.play_seconds`), nas Informações do Jogo (5.0, item 4).
+pub const SAVE_VERSION: i32 = 90;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -280,6 +288,9 @@ CREATE TABLE notes (person_id INTEGER PRIMARY KEY, text TEXT NOT NULL);
 
 /// Os jogos de um clube (save 89): o onze das reservas e os recordes procuravam em todos.
 const PLAYER_MATCHES_CLUB_SCHEMA: &str = "CREATE INDEX IF NOT EXISTS player_matches_club ON player_matches (club, date);";
+
+/// O tempo de jogo, em segundos com o jogo aberto (save 90).
+const PLAY_TIME_SCHEMA: &str = "ALTER TABLE game ADD COLUMN play_seconds INTEGER NOT NULL DEFAULT 0;";
 
 /// Conferências de imprensa (save 26).
 const PRESS_SCHEMA: &str = "CREATE TABLE press (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, fixture INTEGER NOT NULL, date TEXT NOT NULL,
@@ -820,6 +831,9 @@ pub struct Game {
     day_scorers: HashMap<i32, String>,
     /// O índice do mercado da IA da véspera (refeito às segundas e quintas): só em memória.
     market_cache: Option<market::Market>,
+    /// O tempo de jogo gravado e desde quando o jogo está aberto (o resto soma-se ao gravar).
+    play_seconds: i64,
+    opened: std::time::Instant,
 }
 
 /// Os jogos de um dia: os outros já jogados até ao fim, o do treinador a decorrer.
@@ -992,6 +1006,7 @@ impl Game {
             tx.execute_batch(squad_moods::OFFBEST_SCHEMA)?;
             tx.execute_batch(squad_moods::OUTPOS_SCHEMA)?;
             tx.execute_batch(PLAYER_MATCHES_CLUB_SCHEMA)?;
+            tx.execute_batch(PLAY_TIME_SCHEMA)?;
             tx.execute_batch(internationals::U21_SCHEMA)?;
             // O saldo do 1.º dia: o do banco escalado, até uma parte das receitas
             let banks: Vec<(i32, i64, i32, Option<i32>)> = tx
@@ -1074,6 +1089,8 @@ impl Game {
                 prestart: false,
                 day_scorers: HashMap::new(),
                 market_cache: None,
+                play_seconds: 0,
+                opened: std::time::Instant::now(),
             };
             // Calendários da época de transição e da época europeia, sorteados com a seed do jogo
             let (mut fresh, mut next_id) = (Vec::new(), 2);
@@ -1710,6 +1727,11 @@ impl Game {
             world.conn.execute("UPDATE game SET version = 89", [])?;
             version = 89;
         }
+        if version == 89 {
+            world.conn.execute_batch(PLAY_TIME_SCHEMA)?;
+            world.conn.execute("UPDATE game SET version = 90", [])?;
+            version = 90;
+        }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
                 "Jogo salvo numa versão diferente do NextCM (formato {version}, esperado {SAVE_VERSION})."
@@ -1812,7 +1834,8 @@ impl Game {
         }
         world.conn.execute_batch("BEGIN")?;
         let selection = load_selection(&world, club_id)?;
-        let part: i32 = world.conn.query_row("SELECT part FROM game", [], |r| r.get(0))?;
+        let (part, play_seconds): (i32, i64) =
+            world.conn.query_row("SELECT part, play_seconds FROM game", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let mut world = world;
         world.start_year = season_of(&date);
         let mut game = Game {
@@ -1843,6 +1866,8 @@ impl Game {
             prestart: false,
             day_scorers: HashMap::new(),
             market_cache: None,
+            play_seconds,
+            opened: std::time::Instant::now(),
         };
         game.comp_nations = leagues::comp_nations(&game.world)?;
         game.league_modes = Game::load_league_modes(&game.world)?;
@@ -1968,7 +1993,10 @@ impl Game {
         };
         // O save vive numa transação aberta (ver `create`): aqui grava a memória e faz o commit
         let tx = &self.world.conn;
-        tx.execute("UPDATE game SET date = ?, part = ?, seed = ?, club_id = ?", params![self.date, self.part, self.seed, self.club_id])?;
+        tx.execute(
+            "UPDATE game SET date = ?, part = ?, seed = ?, club_id = ?, play_seconds = ?",
+            params![self.date, self.part, self.seed, self.club_id, self.play_time()],
+        )?;
         // Ids repetidos (de uma versão antiga a meio de um dia) ganham ids novos antes de gravar
         let mut seen = HashSet::new();
         let mut next = self.news.iter().chain(&pending).map(|n| n.id).max().unwrap_or(0) + 1;
@@ -3666,6 +3694,11 @@ impl Game {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Segundos de jogo: os gravados e os desde que o jogo foi aberto.
+    pub(crate) fn play_time(&self) -> i64 {
+        self.play_seconds + self.opened.elapsed().as_secs() as i64
     }
 
     pub fn date(&self) -> &str {

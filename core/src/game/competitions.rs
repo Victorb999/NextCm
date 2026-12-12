@@ -57,6 +57,8 @@ pub struct KoRoundView {
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct StageView {
+    /// A fase no regulamento (para pedir as Vistas da Classificação).
+    pub index: i32,
     pub name: String,
     /// "league", "groups" ou "knockout"
     pub kind: String,
@@ -645,16 +647,53 @@ impl Game {
 
     /// Classificação de uma fase de pontos corridos (ou de um grupo dela).
     pub(super) fn stage_table(&self, comp: i32, year: i32, stage: usize, group: Option<u8>) -> Vec<StandingRow> {
-        let ms: Vec<Match> =
-            self.year_matches(comp, year).filter(|m| m.stage as usize == stage && m.group == group && m.tie.is_none()).cloned().collect();
+        let (ms, clubs) = self.stage_games(comp, year, stage, group);
         if ms.is_empty() {
             return Vec::new();
         }
+        league::standings(&ms, &clubs)
+    }
+
+    /// Os jogos de pontos corridos de uma fase (ou de um grupo) e os clubes que os jogam.
+    fn stage_games(&self, comp: i32, year: i32, stage: usize, group: Option<u8>) -> (Vec<Match>, Vec<ClubRef>) {
+        let ms: Vec<Match> =
+            self.year_matches(comp, year).filter(|m| m.stage as usize == stage && m.group == group && m.tie.is_none()).cloned().collect();
         let mut ids: Vec<i32> = ms.iter().flat_map(|m| [m.home_id, m.away_id]).collect();
         ids.sort_unstable();
         ids.dedup();
-        let clubs: Vec<ClubRef> = ids.into_iter().map(|id| self.club(id)).collect();
-        league::standings(&ms, &clubs)
+        let clubs = ids.into_iter().map(|id| self.club(id)).collect();
+        (ms, clubs)
+    }
+
+    /// Vistas da Classificação (5.0, item 6) de uma fase de liga na época em curso: "home" (só
+    /// os jogos em casa), "away" (fora) ou "last5" (os 5 últimos jogos de cada clube); outra
+    /// coisa dá a geral.
+    pub fn stage_table_view(&self, comp: i32, stage: usize, view: &str) -> Vec<StandingRow> {
+        let (ms, clubs) = self.stage_games(comp, self.current_season(comp), stage, None);
+        if ms.is_empty() {
+            return Vec::new();
+        }
+        match view {
+            "home" => league::standings_by(&ms, &clubs, |m, team| m.home_id == team),
+            "away" => league::standings_by(&ms, &clubs, |m, team| m.away_id == team),
+            "last5" => {
+                let mut played: Vec<&Match> = ms.iter().filter(|m| m.result.is_some()).collect();
+                played.sort_by(|a, b| b.date.cmp(&a.date).then(b.id.cmp(&a.id)));
+                let mut last: HashSet<(i32, i32)> = HashSet::new();
+                let mut count: HashMap<i32, usize> = HashMap::new();
+                for m in played {
+                    for team in [m.home_id, m.away_id] {
+                        let n = count.entry(team).or_default();
+                        if *n < 5 {
+                            *n += 1;
+                            last.insert((m.id, team));
+                        }
+                    }
+                }
+                league::standings_by(&ms, &clubs, |m, team| last.contains(&(m.id, team)))
+            }
+            _ => league::standings(&ms, &clubs),
+        }
     }
 
     /// Reputação e nação dos clubes (para os potes e para evitar a mesma nação num grupo). Nas
@@ -1190,6 +1229,7 @@ impl Game {
             let name = if st.name.is_empty() { self.competition_name(comp).to_string() } else { st.name.clone() };
             let view = match st.kind {
                 StageKind::League | StageKind::LeaguePhase => StageView {
+                    index: i as i32,
                     name,
                     kind: "league".into(),
                     tables: vec![GroupTable {
@@ -1206,6 +1246,7 @@ impl Game {
                     rounds: Vec::new(),
                 },
                 StageKind::Groups => StageView {
+                    index: i as i32,
                     name,
                     kind: "groups".into(),
                     tables: (0..self.group_count(comp, year, i))
@@ -1244,7 +1285,7 @@ impl Game {
                         // Sem a preliminar quando não foi precisa
                         .filter(|r| !r.ties.is_empty())
                         .collect();
-                    StageView { name, kind: "knockout".into(), tables: Vec::new(), rounds }
+                    StageView { index: i as i32, name, kind: "knockout".into(), tables: Vec::new(), rounds }
                 }
             };
             out.push(view);

@@ -24,6 +24,8 @@ export type Screen =
   /** Opções Jogo: Estatísticas dos Técnicos e Quadro de Honra. */
   | { kind: 'managers' }
   | { kind: 'honours' }
+  /** Opções Jogo: Informações do Jogo. */
+  | { kind: 'gameDetails' }
   | { kind: 'club'; id: number; reserves?: boolean; tab?: string }
   | { kind: 'tactics'; id: number }
   | { kind: 'clubHistory'; id: number }

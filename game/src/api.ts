@@ -24,6 +24,7 @@ import type { CareerClub } from './bindings/CareerClub'
 import type { ContinueStep } from './bindings/ContinueStep'
 import type { CreationProgress } from './bindings/CreationProgress'
 import type { LastLineup } from './bindings/LastLineup'
+import type { ManagerProfile } from './bindings/ManagerProfile'
 import type { ManagerStats } from './bindings/ManagerStats'
 import type { HonoursBoard } from './bindings/HonoursBoard'
 import type { ManagersTable } from './bindings/ManagersTable'
@@ -83,6 +84,8 @@ import type { OfferView } from './bindings/OfferView'
 import type { PersonProfile } from './bindings/PersonProfile'
 import type { SaveSummary } from './bindings/SaveSummary'
 import type { ReportStaff } from './bindings/ReportStaff'
+import type { RuleSection } from './bindings/RuleSection'
+import type { GameDetails } from './bindings/GameDetails'
 import type { ReserveLineup } from './bindings/ReserveLineup'
 import type { ScoutList } from './bindings/ScoutList'
 import type { SearchQuery } from './bindings/SearchQuery'
@@ -201,6 +204,10 @@ export const api = {
   listFixtures: (id: number) => call<Fixture[]>('list_fixtures', { id }),
   /** Fases de uma competição viva: classificações, grupos e eliminatórias. */
   competitionStages: (id: number) => call<StageView[]>('competition_stages', { id }),
+  stageTableView: (id: number, stage: number, view: string) => call<StandingRow[]>('stage_table_view', { id, stage, view }),
+  competitionRules: (id: number) => call<RuleSection[]>('competition_rules', { id }),
+  gameDetails: () => call<GameDetails>('game_details'),
+  managerProfile: () => call<ManagerProfile>('manager_profile'),
   /** Finanças de um clube no jogo em curso (saldo, folha, contas da época). */
   clubFinances: (id: number) => call<ClubFinances>('club_finances', { id }),
   /** A tela "Números Plantel" do clube do treinador. */

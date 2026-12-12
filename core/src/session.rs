@@ -592,6 +592,26 @@ impl Session {
         Ok(self.game.as_ref().map(|g| g.competition_stages(id)).unwrap_or_default())
     }
 
+    /// O lado de cima do Currículo: dados, contrato e conhecimento das nações.
+    pub fn manager_profile(&self) -> Result<crate::ManagerProfile> {
+        self.game()?.manager_profile()
+    }
+
+    /// Informações do Jogo (Opções Jogo).
+    pub fn game_details(&self) -> Result<crate::GameDetails> {
+        self.game()?.game_details()
+    }
+
+    /// Vistas da Classificação de uma fase de liga: "home", "away", "last5".
+    pub fn stage_table_view(&self, id: i32, stage: i32, view: String) -> Result<Vec<StandingRow>> {
+        Ok(self.game.as_ref().map(|g| g.stage_table_view(id, stage.max(0) as usize, &view)).unwrap_or_default())
+    }
+
+    /// A aba Regras de uma competição viva; vazia sem jogo.
+    pub fn competition_rules(&self, id: i32) -> Result<Vec<crate::RuleSection>> {
+        Ok(self.game.as_ref().map(|g| g.competition_rules(id)).unwrap_or_default())
+    }
+
     /// Finanças de um clube no jogo em curso.
     pub fn club_finances(&self, id: i32) -> Result<ClubFinances> {
         self.game()?.club_finances(id)

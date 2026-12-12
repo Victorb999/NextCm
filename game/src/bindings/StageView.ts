@@ -5,7 +5,11 @@ import type { KoRoundView } from "./KoRoundView";
 /**
  * Uma fase de uma competição, como a tela Classificação a mostra.
  */
-export type StageView = { name: string, 
+export type StageView = { 
+/**
+ * A fase no regulamento (para pedir as Vistas da Classificação).
+ */
+index: number, name: string, 
 /**
  * "league", "groups" ou "knockout"
  */

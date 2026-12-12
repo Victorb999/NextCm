@@ -10,7 +10,7 @@ import type { StandingRow } from '../bindings/StandingRow'
 import type { TableZone } from '../bindings/TableZone'
 import type { TieView } from '../bindings/TieView'
 import { FixtureRows, RoundGames } from '../components/Fixtures'
-import { BottomBar, Empty, ErrorBox, Link, Panel, ScreenHeader, Tabs } from '../components/Screen'
+import { BottomBar, Empty, ErrorBox, Link, Panel, PurpleMenu, ScreenHeader, Tabs } from '../components/Screen'
 import { continentPt } from '../continents'
 import { matchDate } from '../format'
 import { useGame } from '../game'
@@ -18,6 +18,7 @@ import { useEscBack, useNav, useScreenState } from '../nav'
 import { ZONE_COLOURS, zoneAt } from '../zones'
 import AwardsPanel from './competition/AwardsPanel'
 import HistoryPanel from './competition/HistoryPanel'
+import RulesPanel from './competition/RulesPanel'
 import StatsPanel from './competition/StatsPanel'
 
 const TABS = [
@@ -27,12 +28,23 @@ const TABS = [
   { key: 'stats', label: 'Estatísticas' },
   { key: 'awards', label: 'Prêmios' },
   { key: 'history', label: 'Histórico' },
+  { key: 'rules', label: 'Regras' },
 ]
 
 /** Cabeçalho de coluna roxo com letra amarela, como as tabelas do CM. */
 const TH = 'bg-cm-headdeep px-2 text-[11px] font-bold uppercase tracking-[0.1em] text-cm-yellow'
 
 const COLS = ['J', 'V', 'E', 'D', 'M', 'S', 'P']
+
+/** O menu Vistas da Classificação (o core faz as contas: `stage_table_view`). */
+const VIEWS = [
+  { key: 'all', label: 'Geral' },
+  { key: 'home', label: 'Casa' },
+  { key: 'away', label: 'Fora' },
+  { key: 'both', label: 'Combinada' },
+  { key: 'last5', label: 'Últimos 5 Jogos' },
+] as const
+type View = (typeof VIEWS)[number]['key']
 const values = (r: StandingRow) => [r.played, r.won, r.drawn, r.lost, r.goalsFor, r.goalsAgainst, r.points]
 
 /** A legenda das faixas da classificação. */
@@ -56,11 +68,16 @@ function Table({
   rows,
   own,
   title = 'Classificação Geral',
+  right,
+  zones = true,
 }: {
   c: CompetitionProfile
   rows: StandingRow[]
   own?: number
   title?: string
+  right?: ReactNode
+  /** As faixas (vagas, rebaixamento) só na geral: nas outras vistas a posição não conta. */
+  zones?: boolean
 }) {
   const nav = useNav()
   const shown: { club: ClubRef; values: number[]; clinched?: string | null }[] = rows.length
@@ -69,7 +86,7 @@ function Table({
         .sort((a, b) => a.club.shortName.localeCompare(b.club.shortName))
         .map((r) => ({ club: r.club, values: [0, 0, 0, 0, 0, 0, 0] }))
   return (
-    <Panel title={title} className="min-w-0 flex-1">
+    <Panel title={title} right={right} className="min-w-0 flex-1">
       <div className="min-h-0 flex-1 overflow-auto">
         {/* `h-full`: as linhas esticam até encher o painel e só encolhem até 22px antes de rolar */}
         <table className="h-full w-full border-collapse">
@@ -86,7 +103,7 @@ function Table({
           </thead>
           <tbody>
             {shown.map((row, i) => {
-              const zone = rows.length ? ZONE_COLOURS[zoneAt(c.zones, i + 1, shown.length)?.kind ?? ''] : undefined
+              const zone = rows.length && zones ? ZONE_COLOURS[zoneAt(c.zones, i + 1, shown.length)?.kind ?? ''] : undefined
               const mine = row.club.id === own
               return (
                 // A linha toda com a cor da faixa (o clube do treinador fica realçado pelo nome)
@@ -308,7 +325,19 @@ function RoundPanel({ fixtures, own }: { fixtures: Fixture[]; own?: number }) {
 function Stages({ c, stages, fixtures, own }: { c: CompetitionProfile; stages: StageView[]; fixtures: Fixture[]; own?: number }) {
   const [index, setIndex] = useState(stages.length - 1)
   const stage = stages[Math.min(index, stages.length - 1)]
+  const [view, setView] = useState<View>('all')
+  const [views, setViews] = useState<StandingRow[][]>([])
+  // As outras vistas vêm do core; `stages` muda a cada dia, então recarregam com ele
+  const stageIndex = stage?.kind === 'league' ? stage.index : null
+  useEffect(() => {
+    if (stageIndex === null || view === 'all') return
+    const keys = view === 'both' ? ['home', 'away'] : [view]
+    Promise.all(keys.map((k) => api.stageTableView(c.id, stageIndex, k))).then(setViews, () => setViews([]))
+  }, [c.id, stageIndex, view, stages])
   if (!stage) return null
+  const label = VIEWS.find((v) => v.key === view)?.label ?? ''
+  const menu = <PurpleMenu label="Vistas" options={[...VIEWS]} value={view} onChange={setView} align="right" />
+  const base = stages.length > 1 ? stage.name : 'Classificação'
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {stages.length > 1 && (
@@ -326,8 +355,23 @@ function Stages({ c, stages, fixtures, own }: { c: CompetitionProfile; stages: S
       )}
       {stage.kind === 'league' && (
         <div className="flex min-h-0 flex-1 gap-2">
-          <Table c={c} rows={stage.tables[0]?.rows ?? []} own={own} title={stages.length > 1 ? stage.name : 'Classificação Geral'} />
-          {(fixtures.length > 0 || c.zones.length > 0) && (
+          {view === 'all' ? (
+            <Table
+              c={c}
+              rows={stage.tables[0]?.rows ?? []}
+              own={own}
+              title={stages.length > 1 ? stage.name : 'Classificação Geral'}
+              right={menu}
+            />
+          ) : view === 'both' ? (
+            <>
+              <Table c={c} rows={views[0] ?? []} own={own} title={`${base} · Casa`} zones={false} />
+              <Table c={c} rows={views[1] ?? []} own={own} title={`${base} · Fora`} zones={false} right={menu} />
+            </>
+          ) : (
+            <Table c={c} rows={views[0] ?? []} own={own} title={`${base} · ${label}`} zones={false} right={menu} />
+          )}
+          {view !== 'both' && (fixtures.length > 0 || c.zones.length > 0) && (
             <div className="flex min-h-0 w-[360px] shrink-0 flex-col gap-2">
               {fixtures.length > 0 && <RoundPanel fixtures={fixtures} own={own} />}
               {c.zones.length > 0 && (
@@ -461,6 +505,7 @@ export default function CompetitionPage({ id, initialTab }: { id: number; initia
         tabs={TABS.map((t) => {
           if (t.key === 'table') return { ...t, disabled: !comp || (comp.clubs.length === 0 && stages.length === 0) }
           if (t.key === 'fixtures') return { ...t, disabled: fixtures.length === 0 }
+          if (t.key === 'rules') return { ...t, disabled: stages.length === 0 }
           if (t.key === 'results' || t.key === 'stats') return { ...t, disabled: !fixtures.some((f) => f.homeGoals !== null) }
           return t
         })}
@@ -477,6 +522,7 @@ export default function CompetitionPage({ id, initialTab }: { id: number; initia
         {tab === 'stats' && <StatsPanel id={id} date={date} own={own} />}
         {tab === 'awards' && <AwardsPanel id={id} />}
         {comp && tab === 'history' && <HistoryPanel c={comp} />}
+        {tab === 'rules' && <RulesPanel id={id} date={date} />}
       </div>
       <BottomBar onLeft={nav.canBack ? nav.back : undefined} onRight={nav.canForward ? nav.forward : undefined} />
     </div>

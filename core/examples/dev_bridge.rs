@@ -98,6 +98,14 @@ fn call(session: &mut Session, cmd: &str, args: &Value) -> Result<Value, String>
         }
         "league_table" => out(serde_json::to_value(session.league_table(id()?).map_err(e)?)),
         "list_fixtures" => out(serde_json::to_value(session.list_fixtures(id()?).map_err(e)?)),
+        "stage_table_view" => {
+            let stage = args["stage"].as_i64().ok_or("falta stage")? as i32;
+            let view = args["view"].as_str().ok_or("falta view")?.to_string();
+            out(serde_json::to_value(session.stage_table_view(id()?, stage, view).map_err(e)?))
+        }
+        "manager_profile" => out(serde_json::to_value(session.manager_profile().map_err(e)?)),
+        "game_details" => out(serde_json::to_value(session.game_details().map_err(e)?)),
+        "competition_rules" => out(serde_json::to_value(session.competition_rules(id()?).map_err(e)?)),
         "competition_stages" => out(serde_json::to_value(session.competition_stages(id()?).map_err(e)?)),
         "club_finances" => out(serde_json::to_value(session.club_finances(id()?).map_err(e)?)),
         "squad_numbers" => out(serde_json::to_value(session.squad_numbers().map_err(e)?)),

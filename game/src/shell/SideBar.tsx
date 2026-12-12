@@ -95,6 +95,7 @@ function sectionOf(s: Screen, club: number | undefined, manager: number | undefi
     case 'overview':
     case 'managers':
     case 'honours':
+    case 'gameDetails':
     case 'squadNumbers':
     case 'training':
     case 'friendly':
@@ -226,6 +227,7 @@ export default function SideBar({
             { label: 'Salvar Jogo', onSelect: () => onDialog('save') },
             { label: 'Estatísticas dos Técnicos', onSelect: () => nav.go({ kind: 'managers' }) },
             { label: 'Quadro de Honra', onSelect: () => nav.go({ kind: 'honours' }) },
+            { label: 'Informações do Jogo', onSelect: () => nav.go({ kind: 'gameDetails' }) },
             'separator',
             { label: 'Reiniciar Jogo', onSelect: onRestart },
             { label: 'Sair para o Menu', onSelect: onExit },

@@ -16,6 +16,7 @@ import ComparePage from '../pages/ComparePage'
 import WorldTransfersPage from '../pages/WorldTransfersPage'
 import CareerPage from '../pages/CareerPage'
 import OverviewPage from '../pages/OverviewPage'
+import GameDetailsPage from '../pages/GameDetailsPage'
 import HonoursPage from '../pages/HonoursPage'
 import ManagersPage from '../pages/ManagersPage'
 import SearchPage from '../pages/SearchPage'
@@ -50,6 +51,7 @@ export default function Screens() {
       {current.kind === 'overview' && <OverviewPage />}
       {current.kind === 'managers' && <ManagersPage />}
       {current.kind === 'honours' && <HonoursPage />}
+      {current.kind === 'gameDetails' && <GameDetailsPage />}
       {current.kind === 'compare' && <ComparePage key={`${current.a}-${current.b}`} a={current.a} b={current.b} />}
       {current.kind === 'club' && (
         <ClubPage
