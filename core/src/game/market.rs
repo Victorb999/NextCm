@@ -1,6 +1,6 @@
 //! Mercado da IA (marco 3.8, passo 2): transferências e empréstimos entre clubes nas janelas,
-//! jogadores livres, devoluções de emprestados e dispensas no fim da janela. Corre às segundas
-//! e quintas com a janela aberta; nesses dias lê-se uma vez um índice de todos os jogadores e
+//! jogadores livres, devoluções de emprestados e dispensas no fim da janela. Corre todos os dias
+//! com a janela aberta (cada clube em rodízio, [`MARKET_DAY`]); lê-se uma vez um índice de todos os jogadores e
 //! cada clube gerido (menos o do treinador, que decide ele no passo 3) olha para o plantel:
 //! posições com poucos jogadores ou com titulares fracos para o nível do clube. Regras e
 //! números em docs/roadmap/3.08-mercado.md.
@@ -102,9 +102,8 @@ const SUMMER_DEAL: f64 = 0.5;
 const WINTER_UPGRADE: f64 = 0.35;
 const WINTER_BIG_FEE: i64 = 25_000_000;
 const WINTER_BIG_CHANCE: f64 = 0.25;
-/// Um negócio da IA a partir disto faz-se em duas etapas: o acordo ("firma acordo com") e,
-/// [`AGREEMENT_DAYS`] dias depois, a assinatura. Entretanto o treinador pode entrar no negócio.
-const STAGED_FEE: i64 = 15_000_000;
+/// Um negócio da IA pode fazer-se em duas etapas ([`stage_chance`]): o acordo ("firma acordo
+/// com") e, [`AGREEMENT_DAYS`] dias depois, a assinatura. Entretanto o treinador pode entrar.
 const AGREEMENT_DAYS: (i32, i32) = (3, 10);
 
 /// Os acordos da IA à espera da assinatura (save 57).
@@ -171,7 +170,7 @@ impl Listing {
 }
 
 /// O mercado de um dia: o índice e as vistas que a IA consulta, atualizadas a cada negócio.
-struct Market {
+pub(super) struct Market {
     listings: Vec<Listing>,
     by_id: HashMap<i32, usize>,
     /// Jogadores de cada clube, do melhor para o pior (CA).
@@ -346,6 +345,25 @@ fn window_opening(md: &str) -> bool {
     ("07-01"..="07-07").contains(&md) || ("01-01"..="01-07").contains(&md)
 }
 
+/// Rodízio (5.0, item 12): em cada dia com a janela aberta, um clube da IA vai ao mercado com
+/// esta chance (2 dias por semana em média, como as antigas segundas e quintas); na última
+/// semana da janela, o dobro (a corrida do fim).
+const MARKET_DAY: f64 = 2.0 / 7.0;
+
+fn market_day_chance(kind: SeasonKind, today: &str) -> f64 {
+    let left = window_last_day(kind, today).and_then(|last| Some(date::parse(&last)? - date::parse(today)?));
+    if left.is_some_and(|d| d < 7) { 2.0 * MARKET_DAY } else { MARKET_DAY }
+}
+
+/// A chance de um negócio da IA ir em etapas (acordo e, dias depois, a assinatura), pela "pouca
+/// novela" escolhida a 12/12: sobe com o peso do valor no orçamento do comprador (`weight`), com a
+/// estrela do clube que vende e com a venda ao rival; desce com quem está listado ou quer sair.
+fn stage_chance(weight: f64, star: bool, rival: bool, wants_out: bool) -> f64 {
+    let p = 0.03 + 0.5 * weight.clamp(0.0, 1.0) + if star { 0.2 } else { 0.0 } + if rival { 0.15 } else { 0.0 }
+        - if wants_out { 0.15 } else { 0.0 };
+    p.clamp(0.02, 0.85)
+}
+
 /// O último dia de uma janela (dispensas).
 fn window_closing(kind: SeasonKind, md: &str) -> bool {
     match kind {
@@ -516,8 +534,8 @@ impl Game {
             .collect())
     }
 
-    /// O mercado do dia: devoluções de emprestados todos os dias; às segundas e quintas, com a
-    /// janela aberta, compras, empréstimos e (no último dia) dispensas. Devolve a notícia com
+    /// O mercado do dia: devoluções de emprestados todos os dias; com a janela aberta,
+    /// compras e empréstimos dos clubes sorteados no rodízio e (no último dia) dispensas. Devolve a notícia com
     /// as transferências do dia, se houver alguma que interesse ao treinador.
     /// A janela do país do treinador abriu hoje: o aviso, com o último dia (o da semana antes e o
     /// do prazo esgotado estão em `deals.rs`).
@@ -552,11 +570,13 @@ impl Game {
         let signed = self.complete_agreements()?;
         moved |= !signed.is_empty();
         let md = self.date[5..].to_string();
+        // As listas refazem-se às segundas e quintas; os negócios, em rodízio todos os dias
         let weekday = date::weekday(&self.date);
         let trading = matches!(weekday, Some(1 | 4));
-        let closing = [SeasonKind::European, SeasonKind::Calendar].iter().any(|&k| window_closing(k, &md));
         let any_open = [SeasonKind::European, SeasonKind::Calendar].iter().any(|&k| window_open(k, &md));
-        if !any_open || !(trading || closing) {
+        let closing = [SeasonKind::European, SeasonKind::Calendar].iter().any(|&k| window_closing(k, &md));
+        if !any_open {
+            self.market_cache = None;
             if moved {
                 self.clean_selection()?;
                 self.refresh_live()?;
@@ -570,7 +590,13 @@ impl Game {
             .prepare_cached("SELECT person_id FROM ai_agreements")?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        let mut market = Market::new(self.market_index()?.into_iter().filter(|l| !pending.contains(&l.id)).collect());
+        // O índice de todos os jogadores custa ~0,5 s: refaz-se às segundas e quintas e no último dia
+        // da janela; nos outros dias serve o da véspera, já com os negócios dela (quem mudou de clube
+        // por outro caminho é conferido antes de fechar: `still_at`)
+        let mut market = match self.market_cache.take() {
+            Some(m) if !(trading || closing) => m,
+            _ => Market::new(self.market_index()?.into_iter().filter(|l| !pending.contains(&l.id)).collect()),
+        };
         market.listed = self
             .world
             .conn
@@ -588,6 +614,8 @@ impl Game {
         market.nations = self.nation_names()?;
         let mut deals: Vec<TransferItem> = signed;
         let mut rng = self.season_rng(0x3A_4B37);
+        // O sorteio do rodízio, à parte (não mexe na sequência dos negócios)
+        let mut day_rng = self.season_rng(0x5EED_0DA7);
         // Os clubes geridos, pela ordem do id (determinismo), menos o do treinador
         let managed: Vec<(i32, i32, Option<i32>)> = self
             .world
@@ -614,7 +642,7 @@ impl Game {
             if !window_open(kind, &md) {
                 continue;
             }
-            let dealing = trading && !window_opening(&md);
+            let dealing = !window_opening(&md) && uniform(&mut day_rng) < market_day_chance(kind, &self.date);
             if dealing && let Some(deal) = self.ai_forced_sale(club, rep, &market, &loaned, &managed, &mut done, &mut rng)? {
                 market.move_player(deal.person_id, deal.to.as_ref().map(|c| c.id));
                 deals.push(deal);
@@ -641,6 +669,7 @@ impl Game {
                 }
             }
         }
+        self.market_cache = Some(market);
         if moved {
             self.clean_selection()?;
             self.refresh_live()?;
@@ -961,6 +990,9 @@ impl Game {
             let wage = wage_demand(value.max(pick.ca as i64 * 20_000), pick.wage, self.wage_wealth(b)?, pick.age);
             let years = contract_years(pick.age, rng);
             let id = pick.id;
+            if !self.still_at(id, Some(club))? {
+                return Ok(None);
+            }
             self.execute_move(id, Some(club), Some(b), fee, wage, years, "transfer", kind)?;
             for c in [club, b] {
                 *done.entry(c).or_default() += 1;
@@ -976,6 +1008,21 @@ impl Game {
         let (lo, hi) = AGREEMENT_DAYS;
         let days = lo + (rng.next_u32() % (hi - lo + 1) as u32) as i32;
         (1..=days).rev().filter_map(|d| date::add_days(&self.date, d)).find(|day| window_open(kind, &day[5..]))
+    }
+
+    /// O jogador ainda está onde o índice do mercado diz (o índice pode ser da véspera: o treinador
+    /// pode tê-lo comprado, ou ele aposentou-se) e não tem um acordo à espera da assinatura.
+    fn still_at(&self, person: i32, club: Option<i32>) -> Result<bool> {
+        let at: Option<Option<i32>> = self
+            .world
+            .conn
+            .prepare_cached(
+                "SELECT club_id FROM people WHERE id = ? AND id NOT IN (SELECT person_id FROM retired)
+                   AND id NOT IN (SELECT person_id FROM ai_agreements)",
+            )?
+            .query_row([person], |r| r.get(0))
+            .optional()?;
+        Ok(at == Some(club))
     }
 
     /// Assina os acordos da IA de hoje: o jogador muda-se se ainda está no clube que o vendeu
@@ -1083,7 +1130,7 @@ impl Game {
             b.weakest[role] + 5
         };
         let ceiling = b.level + if splurge { SPLURGE_CEILING } else { 30 };
-        let mut candidates: Vec<(&Listing, i64, i64)> = Vec::new();
+        let mut candidates: Vec<(&Listing, i64, i64, f64)> = Vec::new();
         // O valor do plantel de cada clube que vende (para o indispensável) e o dia da janela
         let mut cores: HashMap<i32, f64> = HashMap::new();
         // A janela e o saldo de cada clube que vende (uma consulta por clube)
@@ -1154,6 +1201,7 @@ impl Game {
             // leal até mais 20%
             // A resistência do clube que vende, à parte (para a frustração do jogador)
             let mut held = 1.0;
+            let mut star = false;
             let (price, mut chance) = match l.club {
                 None => (0.0, 1.0),
                 Some(seller) => {
@@ -1175,6 +1223,7 @@ impl Game {
                     };
                     let (price, chance) = willingness::sale_terms(&sale);
                     held = chance;
+                    star = sale.star;
                     let loyal = if sale.listed { 1.0 } else { personality::loyalty_fee(l.loyalty) };
                     (price * loyal, chance)
                 }
@@ -1216,7 +1265,9 @@ impl Game {
                 }
                 continue;
             }
-            candidates.push((l, fee, wage));
+            let wants_out = market.listed.contains(&l.id) || market.requested.contains(&l.id);
+            let stage = stage_chance(fee as f64 / budget.max(1.0), star, to_rival, wants_out);
+            candidates.push((l, fee, wage, stage));
             // Bastam uns quantos dos melhores da faixa
             if candidates.len() >= 12 {
                 break;
@@ -1231,15 +1282,18 @@ impl Game {
         candidates.truncate(5);
         // A bombástica vai a um dos 3 melhores (sempre o melhor dava o mesmo negócio em todos os saves)
         let at = (rng.next_u64() % candidates.len().min(if splurge { 3 } else { 5 }) as u64) as usize;
-        let (pick, fee, wage) = candidates[at];
+        let (pick, fee, wage, stage) = candidates[at];
         // Contrato: 2 a 5 anos, menos para os mais velhos
         let years = contract_years(pick.age, rng);
         let from = pick.club;
+        if !self.still_at(pick.id, from)? {
+            return Ok(None);
+        }
         // Quem sai de um clube custa pelo menos €10K (mesmo com o contrato no fim)
         let fee = if from.is_some() { finance::round_money(fee as f64).max(10_000) } else { 0 };
-        // Um negócio grande fica acordado e só se assina uns dias depois (dentro da janela)
+        // Sorteado, o negócio fica acordado e só se assina uns dias depois (dentro da janela)
         if let Some(seller) = from
-            && fee >= STAGED_FEE
+            && uniform(rng) < stage
             && let Some(on) = self.agreement_day(b.kind, rng)
         {
             self.world.conn.execute(
@@ -1354,6 +1408,9 @@ impl Game {
         let Some(best) = fits.iter().map(|f| f.0).min() else { return Ok(None) };
         fits.retain(|f| f.0 == best);
         let (_, to, kind) = fits[(rng.next_u64() % fits.len() as u64) as usize];
+        if !self.still_at(player.id, Some(club))? {
+            return Ok(None);
+        }
         let until = loan_until(kind, &self.date);
         self.world
             .conn
@@ -1803,6 +1860,19 @@ mod tests {
         assert_eq!(window_last_day(SeasonKind::Calendar, "2027-01-01").as_deref(), Some("2027-03-15"));
         assert_eq!(window_last_day(SeasonKind::European, "2026-08-31").as_deref(), Some("2026-08-31"));
         assert_eq!(window_last_day(SeasonKind::Calendar, "2027-04-01"), None);
+    }
+
+    #[test]
+    fn market_rotation_and_stages() {
+        // 2 dias por semana; na última semana da janela, o dobro; com a janela fechada, o normal
+        assert_eq!(market_day_chance(SeasonKind::European, "2025-07-20"), MARKET_DAY);
+        assert_eq!(market_day_chance(SeasonKind::European, "2025-08-28"), 2.0 * MARKET_DAY);
+        assert_eq!(market_day_chance(SeasonKind::Calendar, "2025-03-10"), 2.0 * MARKET_DAY);
+        // Pouca novela: o reserva barato quase nunca vai em etapas; a estrela cara quase sempre
+        assert!(stage_chance(0.05, false, false, false) < 0.1);
+        assert!(stage_chance(0.05, false, false, true) <= 0.02);
+        assert!(stage_chance(0.9, true, false, false) > 0.6);
+        assert!(stage_chance(0.9, true, true, false) <= 0.85);
     }
 
     #[test]

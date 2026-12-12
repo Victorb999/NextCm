@@ -17,6 +17,7 @@ export function managerMenu({
 }): MenuNode[] {
   const club = info.club
   return [
+    { label: 'Visão Geral', onSelect: () => go({ kind: 'overview' }) },
     { label: `Elenco ${club.shortName}`, onSelect: () => go({ kind: 'club', id: club.id }) },
     // Sem reservas com uma equipa B à parte (o core diz)
     ...(info.reservesName ? [{ label: info.reservesName, onSelect: () => go({ kind: 'club', id: club.id, reserves: true }) }] : []),

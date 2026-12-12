@@ -23,6 +23,7 @@ import Screens from './Screens'
 import SideBar from './SideBar'
 import TopBar from './TopBar'
 import { useContinueGame } from './useContinueGame'
+import type { ProcessDay } from './types'
 import { useMatchDay } from './useMatchDay'
 import { useNotice } from './useNotice'
 
@@ -34,8 +35,8 @@ export default function Shell() {
   // Sair para o Menu ou Reiniciar Jogo (sair e ir ao Novo Jogo)
   const [exiting, setExiting] = useState<'exit' | 'restart' | null>(null)
   const [processing, setProcessing] = useState(false)
-  // Os resultados do dia que passa, na barra de baixo do "Processando"
-  const [ticker, setTicker] = useState<string[]>([])
+  // Os resultados dos dias que passam no "Processando" (os últimos 5 dias)
+  const [days, setDays] = useState<ProcessDay[]>([])
   // O aviso do despedimento, até o treinador ir ler as notícias
   const [sackedSeen, setSackedSeen] = useState(false)
   const { notice, notify } = useNotice()
@@ -51,7 +52,12 @@ export default function Shell() {
     onMatch: matchDay.open,
     matchStep: matchDay.advance,
     onLineup: (check, go) => setLineup({ check, go }),
-    onResults: setTicker,
+    onResults: (date, results) =>
+      setDays((old) => {
+        if (date === null) return []
+        const same = old.find((d) => d.date === date)
+        return [...old.filter((d) => d.date !== date), { date, results: [...(same?.results ?? []), ...results] }].slice(-5)
+      }),
   })
 
   return (
@@ -107,7 +113,7 @@ export default function Shell() {
               onClose={() => setFinding(false)}
             />
           )}
-          {processing && <Loading title="Continuar Jogo" detail="Processando, Por Favor Espere…" delay={250} lines={ticker} />}
+          {processing && <Loading title="Continuar Jogo" detail="Processando, Por Favor Espere…" delay={250} days={days} />}
           {/* Escondido fica montado: ao voltar continua na mesma fase (o jogo pode já ter acabado no core) */}
           {matchDay.match && game.info && (
             <div className={matchDay.hidden ? 'hidden' : 'contents'}>

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api'
+import type { DayResult } from '../bindings/DayResult'
 import type { LineupCheck } from '../bindings/LineupCheck'
 import { autosaveDue, getSettings } from '../settings'
 import { useGame } from '../game'
@@ -21,8 +22,8 @@ export function useContinueGame({
 }: {
   notify: (msg: string) => void
   onProcessing: (busy: boolean) => void
-  /** Os resultados de cada dia que passa, para a barra do "Processando". */
-  onResults?: (lines: string[]) => void
+  /** Os resultados de cada dia que passa, para o "Processando"; `null` limpa a lista. */
+  onResults?: (date: string | null, results: DayResult[]) => void
   onMatch: (m: MatchDayData) => void
   matchStep?: () => void
   /** Antes do dia de jogo: o que falta na equipa ou o que confirmar; `go` avança mesmo assim. */
@@ -58,12 +59,12 @@ export function useContinueGame({
         let idle = 0
         let step = await api.continueStep(idle)
         while (!step.stop) {
-          if (step.results.length) onResults?.(step.results)
+          if (step.results.length) onResults?.(step.info.date, step.results)
           idle++
           step = await api.continueStep(idle)
         }
         next = step.info
-        onResults?.([])
+        onResults?.(null, [])
         game.update(next)
         // Auto Gravação (Opções Jogo): fora dos dias de jogo
         if (before && !next.live && autosaveDue(getSettings().autosave, before, next.date)) {

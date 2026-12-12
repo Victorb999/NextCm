@@ -19,6 +19,8 @@ export type Screen =
   | { kind: 'compare'; a: number; b: number }
   | { kind: 'worldTransfers' }
   | { kind: 'career' }
+  /** Visão Geral do treinador (5.0). */
+  | { kind: 'overview' }
   /** Opções Jogo: Estatísticas dos Técnicos e Quadro de Honra. */
   | { kind: 'managers' }
   | { kind: 'honours' }

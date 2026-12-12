@@ -68,7 +68,17 @@ export function SquadGrid({
         )}
         <span
           className={`min-w-0 flex-1 truncate text-[16px] font-semibold ${e.player ? nameClass(e.player) : 'text-white'}`}
-          title={e.player?.ghost ? 'Jogador de enchimento' : e.player?.loaned ? 'Emprestado' : e.player?.free ? 'Sem contrato' : undefined}
+          title={
+            e.player?.ghost
+              ? 'Jogador de enchimento'
+              : e.player?.loaned
+                ? 'Emprestado por outro clube'
+                : e.player?.loanedOut
+                  ? 'Emprestado a outro clube'
+                  : e.player?.free
+                    ? 'Sem contrato'
+                    : undefined
+          }
         >
           <Link onClick={() => onOpen(e)}>{e.name}</Link>
         </span>

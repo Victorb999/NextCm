@@ -39,8 +39,8 @@ pub struct ContinueStep {
     pub info: GameInfo,
     /// O Continuar Jogo pára aqui (notícias, o jogo do treinador ou muitos dias sem nada).
     pub stop: bool,
-    /// Os resultados do dia ("Série A: Santos 2-1 Bahia").
-    pub results: Vec<String>,
+    /// Os resultados do dia, com os autores dos golos.
+    pub results: Vec<crate::DayResult>,
 }
 
 pub struct Session {

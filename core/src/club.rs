@@ -36,7 +36,7 @@ pub struct SquadPlayer {
     pub caps: i32,
     pub intl_goals: i32,
     pub nation_code: Option<String>,
-    /// Do clube mas emprestado a outro (no plantel do dono, a azul, como no CM).
+    /// Do clube mas emprestado a outro (no plantel do dono, a roxo, como no CLZ).
     pub loaned_out: bool,
     /// Lugar no plantel pela habilidade (1 = o melhor), para o critério "Habilidade" sem
     /// mostrar o CA, que é interno.

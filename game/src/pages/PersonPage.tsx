@@ -325,7 +325,7 @@ export default function PersonPage({ id, tab: startTab }: { id: number; tab?: st
       <div className="mx-2 flex min-h-0 flex-1 flex-col">
         <ErrorBox className="mb-2">{error}</ErrorBox>
         {notice && <div className="mb-2 rounded bg-cm-dlgdeep px-2 py-1 text-center text-cm-yellow">{notice}</div>}
-        {person && (tab === 'profile' || person.ghost) && <Profile p={person} />}
+        {person && (tab === 'profile' || person.ghost) && <Profile p={person} market={market} />}
         {person && !person.ghost && tab === 'contract' && (
           <div className="flex min-h-0 flex-1 items-start gap-2 overflow-auto pb-1">
             <div className="flex w-[42%] shrink-0 flex-col gap-2">

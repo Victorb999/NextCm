@@ -20,7 +20,8 @@ export const VIEW_TITLE: Record<SquadView, string> = {
 /** Cor do nome: emprestado (por ou a outro clube) a azul, de enchimento a cinza (contrasta com
  * os emprestados). Os sem contrato ficam a branco, com "Ctr" na coluna Inf. */
 export function nameClass(p: SquadPlayer) {
-  return p.ghost ? 'text-cm-dim' : p.loaned || p.loanedOut ? 'text-[#3aa0ff]' : 'text-white'
+  // Como no CLZ: emprestado a outro clube a roxo (no dono), chegado por empréstimo a azul
+  return p.ghost ? 'text-cm-dim' : p.loanedOut ? 'text-cm-purplelight' : p.loaned ? 'text-[#3aa0ff]' : 'text-white'
 }
 
 /** O "Competições" do Vêr Mais Dados (o `kind` do core). */

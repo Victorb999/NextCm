@@ -15,6 +15,7 @@ import PressPage from '../pages/PressPage'
 import ComparePage from '../pages/ComparePage'
 import WorldTransfersPage from '../pages/WorldTransfersPage'
 import CareerPage from '../pages/CareerPage'
+import OverviewPage from '../pages/OverviewPage'
 import HonoursPage from '../pages/HonoursPage'
 import ManagersPage from '../pages/ManagersPage'
 import SearchPage from '../pages/SearchPage'
@@ -46,6 +47,7 @@ export default function Screens() {
       {current.kind === 'press' && <PressPage key={current.id} id={current.id} />}
       {current.kind === 'worldTransfers' && <WorldTransfersPage />}
       {current.kind === 'career' && <CareerPage />}
+      {current.kind === 'overview' && <OverviewPage />}
       {current.kind === 'managers' && <ManagersPage />}
       {current.kind === 'honours' && <HonoursPage />}
       {current.kind === 'compare' && <ComparePage key={`${current.a}-${current.b}`} a={current.a} b={current.b} />}

@@ -681,6 +681,20 @@ pub struct NewsItem {
     pub quiet: bool,
 }
 
+/// Um resultado do dia no "Processando" (5.0, item 3).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct DayResult {
+    pub competition: String,
+    pub home: String,
+    pub away: String,
+    /// "2-1", "1-1 (4-3 pên.)".
+    pub score: String,
+    /// "Kane (12), Musiala (40)"; vazio nas ligas de fundo (motor rápido) e sem golos.
+    pub scorers: String,
+}
+
 /// O que a coluna esquerda e o menu do treinador precisam.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export)]
@@ -801,6 +815,11 @@ pub struct Game {
     first_year: i32,
     /// A jogar o semestre antes do "Brasil 2026": a direção ainda não conta.
     prestart: bool,
+    /// Os autores dos golos dos jogos acabados agora ("Kane (12), Musiala (40)"), para o
+    /// "Processando": só em memória.
+    day_scorers: HashMap<i32, String>,
+    /// O índice do mercado da IA da véspera (refeito às segundas e quintas): só em memória.
+    market_cache: Option<market::Market>,
 }
 
 /// Os jogos de um dia: os outros já jogados até ao fim, o do treinador a decorrer.
@@ -1053,6 +1072,8 @@ impl Game {
                 records: Vec::new(),
                 first_year: year,
                 prestart: false,
+                day_scorers: HashMap::new(),
+                market_cache: None,
             };
             // Calendários da época de transição e da época europeia, sorteados com a seed do jogo
             let (mut fresh, mut next_id) = (Vec::new(), 2);
@@ -1820,6 +1841,8 @@ impl Game {
             records: Vec::new(),
             first_year: season_of(&created),
             prestart: false,
+            day_scorers: HashMap::new(),
+            market_cache: None,
         };
         game.comp_nations = leagues::comp_nations(&game.world)?;
         game.league_modes = Game::load_league_modes(&game.world)?;
@@ -2405,6 +2428,7 @@ impl Game {
         let shortlist = self.shortlist_ids()?;
         let mut internationals_played: Vec<String> = Vec::new();
         let living: std::collections::HashSet<i32> = self.living_clubs()?.into_iter().collect();
+        self.day_scorers.clear();
         for (i, live) in &mut day.games {
             if !live.finished() {
                 live.hand_over();
@@ -2422,6 +2446,10 @@ impl Game {
             let sides = live.sides();
             let injuries = sides[0].injured.len() + sides[1].injured.len();
             self.records.push(MatchRecord { fixture_id: live.fixture.id, stats: live.stats(), subs: live.subs_made(), injuries });
+            let goals: Vec<String> = (0..2).flat_map(|s| live.scorers(s)).map(|(name, minute)| format!("{name} ({minute})")).collect();
+            if !goals.is_empty() {
+                self.day_scorers.insert(live.fixture.id, goals.join(", "));
+            }
             // As durações das lesões continuam o sorteio da partida
             let mut rng = engine::match_rng(self.match_seed() ^ 0x1E5A_0C0D, live.fixture.id);
             let comp = live.fixture.competition_id;
@@ -2604,10 +2632,30 @@ impl Game {
         Ok((Vec::new(), ours_tomorrow || idle + 1 >= MAX_IDLE_DAYS * 3))
     }
 
-    /// Os resultados de hoje para a barra do "Processando" ("Série A: Santos 2-1 Bahia"),
-    /// primeiro os do país do treinador.
-    pub fn day_results(&self) -> Vec<String> {
-        self.results_where(|m| m.date == self.date && Self::match_part(m) == self.part)
+    /// Os resultados de hoje para o "Processando", primeiro os do país do treinador (até 60),
+    /// com os autores dos golos quando o jogo passou pelo motor completo.
+    pub fn day_results(&self) -> Vec<DayResult> {
+        let own: Option<i32> =
+            self.world.conn.query_row("SELECT nation_id FROM clubs WHERE id = ?", [self.club_id], |r| r.get(0)).unwrap_or(None);
+        let mut out: Vec<(bool, DayResult)> = self
+            .matches
+            .iter()
+            .filter(|m| m.date == self.date && Self::match_part(m) == self.part)
+            .filter_map(|m| {
+                let (h, a) = m.result?;
+                let nation = self.comp_nations.get(&m.competition_id).copied();
+                let line = DayResult {
+                    competition: self.competitions.get(&m.competition_id).cloned().unwrap_or_default(),
+                    home: self.club(m.home_id).short_name,
+                    away: self.club(m.away_id).short_name,
+                    score: format!("{h}-{a}{}", score_suffix(m)),
+                    scorers: self.day_scorers.get(&m.id).cloned().unwrap_or_default(),
+                };
+                Some((nation.is_none() || nation != own, line))
+            })
+            .collect();
+        out.sort_by_key(|a| a.0);
+        out.into_iter().map(|(_, r)| r).take(60).collect()
     }
 
     /// Os resultados dos jogos que passam no filtro, primeiro os do país do treinador (até 60).

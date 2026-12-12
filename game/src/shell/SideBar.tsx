@@ -92,6 +92,7 @@ function sectionOf(s: Screen, club: number | undefined, manager: number | undefi
     case 'jobs':
     case 'worldTransfers':
     case 'career':
+    case 'overview':
     case 'managers':
     case 'honours':
     case 'squadNumbers':

@@ -1,9 +1,13 @@
+import type { DayResult } from '../bindings/DayResult'
 import type { Fixture } from '../bindings/Fixture'
 import type { StandingRow } from '../bindings/StandingRow'
 import type { StartSeason } from '../bindings/StartSeason'
 
 /** O que o ecrã do dia de jogo precisa: o jogo, os jogos do dia e a tabela de antes. */
 export type MatchDayData = { fixture: Fixture; dayGames: Fixture[]; table: StandingRow[] }
+
+/** Um dia no "Processando": a data e os resultados dele. */
+export type ProcessDay = { date: string; results: DayResult[] }
 
 /** Data mostrada sem jogo aberto: a da temporada que o Novo Jogo escolhe por omissão (Europa 26/27). */
 export const START_DATE = '2026-07-01'

@@ -18,7 +18,7 @@ positionOrder: number, international: boolean,
  */
 caps: number, intlGoals: number, nationCode: string | null, 
 /**
- * Do clube mas emprestado a outro (no plantel do dono, a azul, como no CM).
+ * Do clube mas emprestado a outro (no plantel do dono, a roxo, como no CLZ).
  */
 loanedOut: boolean, 
 /**

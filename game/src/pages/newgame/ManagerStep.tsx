@@ -1,7 +1,8 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { NationOption } from '../../bindings/NationOption'
 import type { NationProfile } from '../../bindings/NationProfile'
+import CascadeMenu, { type MenuNode } from '../../components/CascadeMenu'
 import NationFlag from '../../components/NationFlag'
 import PickList, { type PickGroup } from '../../components/PickList'
 import { EXPERIENCES, LICENSES } from '../../format'
@@ -75,6 +76,33 @@ export default function ManagerStep({
     return [...map.values()]
   }, [nation])
 
+  // O Clube do Coração num menu País › Divisão › Clube (um <select> com todos os clubes não se usa)
+  const [heartMenu, setHeartMenu] = useState<{ x: number; y: number } | null>(null)
+  const heartName = useMemo(() => {
+    for (const p of profiles.values()) {
+      const c = p.clubs.find((c) => c.club.id === form.favouriteClub)
+      if (c) return c.club.shortName
+    }
+    return undefined
+  }, [profiles, form.favouriteClub])
+  const heartItems: MenuNode[] = useMemo(() => {
+    const pick = (id: number | null) => () => onForm({ favouriteClub: id })
+    const byNation: MenuNode[] = playable.flatMap((id) => {
+      const p = profiles.get(id)
+      if (!p) return []
+      const divisions = new Map<string, MenuNode[]>()
+      // As divisões na ordem da lista "Escolher Clube"; os clubes de cada uma por nome
+      for (const c of p.clubs) {
+        if (!c.division) continue
+        if (!divisions.has(c.division)) divisions.set(c.division, [])
+        divisions.get(c.division)!.push({ label: c.club.shortName, onSelect: pick(c.club.id) })
+      }
+      const byName = (a: MenuNode, b: MenuNode) => (a === 'separator' || b === 'separator' ? 0 : a.label.localeCompare(b.label))
+      return [{ label: p.name, children: [...divisions].map(([label, children]) => ({ label, children: children.sort(byName) })) }]
+    })
+    return [{ label: 'Nenhum', onSelect: pick(null) }, 'separator', ...byNation]
+  }, [playable, profiles, onForm])
+
   const random = () => {
     const all = nation?.clubs.filter((c) => c.division) ?? []
     const pick = all[Math.floor(Math.random() * all.length)]
@@ -85,65 +113,13 @@ export default function ManagerStep({
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="shrink-0 rounded bg-black/40 px-3 pb-3 pt-2">
         <div className="pb-2 font-mono text-[12px] font-bold uppercase tracking-[0.12em] text-cm-orange">Treinador</div>
-        <div className="grid grid-cols-3 gap-x-6 gap-y-2">
+        {/* Coluna a coluna (`grid-flow-col`): o Tab desce Nome → Sobrenome → Data antes de passar à direita */}
+        <div className="grid grid-flow-col grid-cols-3 grid-rows-3 gap-x-6 gap-y-2">
           <Field label="Nome">
             <input autoFocus className={FIELD} value={form.firstName} onChange={(e) => onForm({ firstName: e.target.value })} />
           </Field>
-          <Field label="Nacionalidade">
-            <NationFlag name={nations.find((n) => n.id === form.nationId)?.name} className="text-[15px]" />
-            <select className={FIELD} value={form.nationId ?? ''} onChange={(e) => onForm({ nationId: Number(e.target.value) })}>
-              {nations.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Experiência Passada">
-            <select className={FIELD} value={form.experience} onChange={(e) => onForm({ experience: Number(e.target.value) })}>
-              {EXPERIENCES.map((l, i) => (
-                <option key={l} value={i}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </Field>
           <Field label="Sobrenome">
             <input className={FIELD} value={form.lastName} onChange={(e) => onForm({ lastName: e.target.value })} />
-          </Field>
-          <Field label="Qualificações">
-            <select className={FIELD} value={form.license} onChange={(e) => onForm({ license: Number(e.target.value) })}>
-              {LICENSES.map((l, i) => (
-                <option key={l} value={i}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Clube do Coração">
-            <select
-              className={FIELD}
-              value={form.favouriteClub ?? ''}
-              onChange={(e) => onForm({ favouriteClub: e.target.value ? Number(e.target.value) : null })}
-            >
-              <option value="">Nenhum</option>
-              {playable.map((id) => {
-                const p = profiles.get(id)
-                if (!p) return null
-                return (
-                  <optgroup key={id} label={p.name}>
-                    {[...p.clubs]
-                      .filter((c) => c.division)
-                      .sort((a, b) => a.club.shortName.localeCompare(b.club.shortName))
-                      .map((c) => (
-                        <option key={c.club.id} value={c.club.id}>
-                          {c.club.shortName}
-                        </option>
-                      ))}
-                  </optgroup>
-                )
-              })}
-            </select>
           </Field>
           <Field label="Data de Nascimento">
             <input
@@ -155,8 +131,51 @@ export default function ManagerStep({
               onChange={(e) => onForm({ birth: maskDate(e.target.value) })}
             />
           </Field>
+          <Field label="Nacionalidade">
+            <NationFlag name={nations.find((n) => n.id === form.nationId)?.name} className="text-[15px]" />
+            <select className={FIELD} value={form.nationId ?? ''} onChange={(e) => onForm({ nationId: Number(e.target.value) })}>
+              {nations.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Qualificações">
+            <select className={FIELD} value={form.license} onChange={(e) => onForm({ license: Number(e.target.value) })}>
+              {LICENSES.map((l, i) => (
+                <option key={l} value={i}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <span />
+          <Field label="Experiência Passada">
+            <select className={FIELD} value={form.experience} onChange={(e) => onForm({ experience: Number(e.target.value) })}>
+              {EXPERIENCES.map((l, i) => (
+                <option key={l} value={i}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Clube do Coração">
+            <button
+              data-menu-anchor
+              className={`${FIELD} text-left`}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                setHeartMenu(heartMenu ? null : { x: r.left, y: r.bottom })
+              }}
+            >
+              {heartName ?? 'Nenhum'}
+            </button>
+          </Field>
         </div>
       </div>
+
+      {heartMenu && <CascadeMenu items={heartItems} x={heartMenu.x} y={heartMenu.y} onClose={() => setHeartMenu(null)} />}
 
       <div className="flex min-h-0 flex-1 gap-3">
         <div className="flex min-h-0 w-[46%] flex-col rounded bg-black/40">

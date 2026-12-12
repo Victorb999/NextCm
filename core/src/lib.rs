@@ -51,10 +51,10 @@ pub use game::StatusBar;
 pub use game::WorldTransfers;
 pub use game::{AreaStrength, AwardLine, CoachAreas, TrainingPlan, TrainingView};
 pub use game::{
-    BoardConfidence, BoardRequest, BoardView, ContractReply, ContractTerms, DisciplineOptions, DivisionStats, Game, GameInfo, GroupTable,
-    JobNation, JobRow, JobsView, KoRoundView, MatchPreview, MatchRecord, NewGame, NewsItem, NumberAssign, NumberEntry, OfferAction,
-    OfferView, ReportStaff, RoleOption, SaveSummary, ScoutFind, ScoutList, SquadNumbers, StageView, StartSeason, TieView, TransferItem,
-    TransferView, delete_save, list_saves,
+    BoardConfidence, BoardRequest, BoardView, ContractReply, ContractTerms, DayResult, DisciplineOptions, DivisionStats, Game, GameInfo,
+    GroupTable, JobNation, JobRow, JobsView, KoRoundView, MatchPreview, MatchRecord, NewGame, NewsItem, NumberAssign, NumberEntry,
+    OfferAction, OfferView, ReportStaff, RoleOption, SaveSummary, ScoutFind, ScoutList, SquadNumbers, StageView, StartSeason, TieView,
+    TransferItem, TransferView, delete_save, list_saves,
 };
 pub use game::{CareerClub, LastLineup, ManagerStats, SquadAttributes, SquadMore};
 pub use game::{ClubMoves, MoveRow};

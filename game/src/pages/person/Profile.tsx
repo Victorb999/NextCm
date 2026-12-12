@@ -2,9 +2,11 @@ import { useState, type ReactNode } from 'react'
 import { PLAYER_ATTRIBUTES, valueColor } from '../../attributes'
 import type { PersonProfile } from '../../bindings/PersonProfile'
 import type { PositionTag } from '../../bindings/PositionTag'
+import type { TransferView } from '../../bindings/TransferView'
 import { SeasonTable } from '../../components/PlayerHistory'
-import { Empty, Panel, PurpleMenu } from '../../components/Screen'
+import { Empty, Link, Panel, PurpleMenu } from '../../components/Screen'
 import { cmDate } from '../../format'
+import { useNav } from '../../nav'
 import InfoRows from './InfoRows'
 
 // Atributos na ordem e com os nomes do perfil do CM 01/02 em português.
@@ -125,7 +127,8 @@ const SHEETS: { key: Sheet; label: string }[] = [
   { key: 'staff', label: 'Staff' },
 ]
 
-export default function Profile({ p }: { p: PersonProfile }) {
+export default function Profile({ p, market }: { p: PersonProfile; market?: TransferView | null }) {
+  const nav = useNav()
   // Jogador e staff ao mesmo tempo (o Jogador/Treinador do CM): o menu Staff / Jogador troca a ficha
   const [sheet, setSheet] = useState<Sheet>('player')
   const both = !!p.player && !!p.staff
@@ -192,6 +195,20 @@ export default function Profile({ p }: { p: PersonProfile }) {
           )}
         </div>
       </div>
+      {/* Emprestado: o clube onde joga, o dono e até quando, em ciano como no CLZ */}
+      {market?.loanFrom && market.club && (
+        <div className="shrink-0 rounded border border-cm-line bg-cm-panel px-3 py-1 text-center text-[14px] text-[#3ad8f0]">
+          Emprestado ao{' '}
+          <Link className="font-semibold" onClick={() => nav.go({ kind: 'club', id: market.club!.id })}>
+            {market.club.shortName}
+          </Link>{' '}
+          pelo{' '}
+          <Link className="font-semibold" onClick={() => nav.go({ kind: 'club', id: market.loanFrom!.id })}>
+            {market.loanFrom.shortName}
+          </Link>
+          {market.loanUntil && ` até ${cmDate(market.loanUntil)}`}.
+        </div>
+      )}
       {(p.status?.retiring || p.note) && (
         <div className="shrink-0 rounded border border-cm-line bg-cm-panel px-3 py-1 text-[13px] text-white">
           {p.status?.retiring && <span className="text-cm-yellow">Vai se aposentar no fim da temporada.</span>}
