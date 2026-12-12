@@ -71,7 +71,8 @@ function Table({
   return (
     <Panel title={title} className="min-w-0 flex-1">
       <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full border-collapse">
+        {/* `h-full`: as linhas esticam até encher o painel e só encolhem até 22px antes de rolar */}
+        <table className="h-full w-full border-collapse">
           <thead className="sticky top-0 z-10">
             <tr className="h-8">
               <th className={`${TH} w-14 text-center`}>Pos</th>
@@ -91,7 +92,7 @@ function Table({
                 // A linha toda com a cor da faixa (o clube do treinador fica realçado pelo nome)
                 <tr
                   key={row.club.id}
-                  className={`h-[30px] text-[14.5px] ${mine && !zone ? 'bg-cm-pink/10' : ''}`}
+                  className={`h-[22px] text-[14.5px] ${mine && !zone ? 'bg-cm-pink/10' : ''}`}
                   style={zone ? { background: `${zone}30` } : undefined}
                 >
                   <td className="relative text-center font-semibold tabular-nums text-white">
