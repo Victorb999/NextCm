@@ -27,7 +27,7 @@ const CASH_KEPT: f64 = 0.1;
 const CASH_GIVEN: f64 = 0.5;
 /// O salário máximo de um jogador (sobre o maior salário do plantel ou sobre a folha permitida);
 /// a folha pode crescer `WAGE_GROWTH` sobre a de hoje, ou chegar a `WAGE_TARGET` das receitas (um
-/// clube que sobe), mas nunca passa de `finance::WAGE_SHARE` (o teto da UEFA); se já passou, fica
+/// clube que sobe), mas nunca passa do teto da liga (`Game::wage_cap`); se já passou, fica
 /// a de hoje: só se contrata vendendo. O United de 2025 paga 47% das receitas, o Real ~40%.
 const WAGE_GROWTH: f64 = 1.1;
 const WAGE_TARGET: f64 = 0.5;
@@ -246,7 +246,7 @@ impl Game {
     fn wage_allowed(&self, bill: i64) -> Result<i64> {
         let base = self.club_base(self.club_id)?;
         let grow = (bill as f64 * WAGE_GROWTH).max(base * WAGE_TARGET / 52.0);
-        Ok((grow.min(base * crate::finance::WAGE_SHARE / 52.0) as i64).max(bill))
+        Ok((grow.min(self.wage_cap(self.club_id)?) as i64).max(bill))
     }
 
     fn wage_bill(&self) -> Result<i64> {
@@ -732,7 +732,7 @@ mod tests {
         // A folha pode crescer ~10% (ou chegar a metade das receitas), sem passar dos 70%
         let base = g.club_base(g.club_id).unwrap();
         assert!(b.wage_budget as f64 >= b.wage_bill as f64 * 1.09, "{b:?}");
-        assert!(b.wage_budget as f64 <= (base * crate::finance::WAGE_SHARE / 52.0).max(b.wage_bill as f64), "{b:?}");
+        assert!(b.wage_budget as f64 <= g.wage_cap(g.club_id).unwrap().max(b.wage_bill as f64), "{b:?}");
         assert!(g.news().iter().any(|n| n.body.contains(&b.goal)), "a expectativa é a das boas-vindas");
         // Equilibrar orçamentos: €1 por semana a mais na folha custa €52 nos fundos; a folha
         // permitida nunca fica abaixo da de hoje

@@ -95,14 +95,14 @@ const RAISE_UNTIL: i32 = 30;
 
 impl Game {
     /// Uma renovação da IA: o salário passa ao que o jogador pede pelo valor de hoje, sem a folha
-    /// passar do teto (`finance::WAGE_SHARE` das receitas); um clube já acima dele renova sem
+    /// passar do teto (`Game::wage_cap`); um clube já acima dele renova sem
     /// aumento (3.22: sem isto a folha dos clubes subia ~4% ao ano até ao fair-play).
     fn renewal_raise(&self, id: i32, club: i32) -> Result<()> {
         let bill: i64 =
             self.world
                 .conn
                 .query_row("SELECT COALESCE(SUM(wage), 0) FROM people WHERE club_id = ? AND is_player = 1", [club], |r| r.get(0))?;
-        let room = (self.club_base(club)? * crate::finance::WAGE_SHARE / 52.0) as i64 - bill;
+        let room = self.wage_cap(club)? as i64 - bill;
         if room <= 0 {
             return Ok(());
         }

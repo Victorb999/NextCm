@@ -73,8 +73,13 @@ pub fn start_cash(bank: i64, revenue: f64) -> i64 {
     if bank <= 0 { bank } else { (bank as f64 * START_CASH).min(START_CASH_CAP * revenue) as i64 }
 }
 /// A folha salarial que a direção aceita, sobre as receitas de uma época (os clubes europeus
-/// andam pelos 55–70%).
+/// andam pelos 55–70%); as ligas de `wage_share` no `economy.json` têm o delas.
 pub const WAGE_SHARE: f64 = 0.7;
+
+/// O teto da folha sobre as receitas na liga `division`.
+pub fn wage_share(division: Option<i32>) -> f64 {
+    division.and_then(|d| economy().wage_share.get(&d.to_string()).copied()).unwrap_or(WAGE_SHARE)
+}
 
 /// Partes das receitas de uma época normal (3.22, como nos clubes reais: comercial ~40%, TV e
 /// prémios ~40%, bilheteira o resto). A TV é igual para todos na liga (a média das receitas dela).
@@ -132,6 +137,9 @@ struct Economy {
     wages: HashMap<String, f64>,
     #[serde(default)]
     wage_clubs: HashMap<String, f64>,
+    /// O teto da folha nas ligas que gastam quase tudo em salários (sem isto, `WAGE_SHARE`).
+    #[serde(default)]
+    wage_share: HashMap<String, f64>,
 }
 
 #[derive(Deserialize)]

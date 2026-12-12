@@ -583,11 +583,15 @@ impl Game {
             }
             return self.transfer_news(&signed, fresh, next_id);
         }
-        // Quem tem um acordo à espera da assinatura já não está no mercado da IA
+        // Quem tem um acordo à espera da assinatura (ou um pré-contrato assinado com o treinador)
+        // já não está no mercado da IA
         let pending: HashSet<i32> = self
             .world
             .conn
-            .prepare_cached("SELECT person_id FROM ai_agreements")?
+            .prepare_cached(
+                "SELECT person_id FROM ai_agreements
+                 UNION SELECT person_id FROM offers WHERE kind = 'contract' AND status = 'signed'",
+            )?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         // O índice de todos os jogadores custa ~0,5 s: refaz-se às segundas e quintas e no último dia
@@ -903,7 +907,7 @@ impl Game {
             cash,
             base,
             budget: self.ai_budget(club, cash)?,
-            wage_room: (base * finance::WAGE_SHARE + cash.max(0) as f64 * CASH_WAGES) / 52.0 - bill as f64,
+            wage_room: self.wage_cap(club)? + cash.max(0) as f64 * CASH_WAGES / 52.0 - bill as f64,
             squad,
             count,
             weakest,
@@ -1011,14 +1015,16 @@ impl Game {
     }
 
     /// O jogador ainda está onde o índice do mercado diz (o índice pode ser da véspera: o treinador
-    /// pode tê-lo comprado, ou ele aposentou-se) e não tem um acordo à espera da assinatura.
+    /// pode tê-lo comprado, ou ele aposentou-se) e não tem um acordo à espera da assinatura nem um
+    /// pré-contrato assinado com o treinador.
     fn still_at(&self, person: i32, club: Option<i32>) -> Result<bool> {
         let at: Option<Option<i32>> = self
             .world
             .conn
             .prepare_cached(
                 "SELECT club_id FROM people WHERE id = ? AND id NOT IN (SELECT person_id FROM retired)
-                   AND id NOT IN (SELECT person_id FROM ai_agreements)",
+                   AND id NOT IN (SELECT person_id FROM ai_agreements)
+                   AND id NOT IN (SELECT person_id FROM offers WHERE kind = 'contract' AND status = 'signed')",
             )?
             .query_row([person], |r| r.get(0))
             .optional()?;
@@ -2041,9 +2047,12 @@ mod tests {
                 if !on {
                     continue;
                 }
+                // Quem pediu para sair e continua insatisfeito fica na lista mesmo sem os motivos do clube
+                let asked: bool =
+                    g.world.conn.query_row("SELECT requested = 1 FROM transfer_list WHERE person_id = ?", [l.id], |r| r.get(0)).unwrap();
                 let star = l.value() as f64 >= STAR_SHARE * core;
                 let (score, _) = g.sell_score(l, rank, spare.contains(&l.id), star, &ctx);
-                assert!(score >= SELL_AT, "jogador {} do clube {c}: {score}", l.id);
+                assert!(asked || score >= SELL_AT, "jogador {} do clube {c}: {score}", l.id);
                 listed_now += 1;
                 starters += usize::from(rank < 11);
             }
@@ -2167,6 +2176,16 @@ mod shortlist_tests {
         let mut fresh = Vec::new();
         g.transfer_news(&sold, &mut fresh, &mut next_id).unwrap();
         assert!(fresh.iter().any(|n| n.kind == "message" && n.title.contains("vendido")), "{fresh:?}");
+        // Com um pré-contrato assinado com o treinador, a IA já não o compra
+        assert!(g.still_at(other, Some(3675)).unwrap());
+        g.world
+            .conn
+            .execute(
+                "INSERT INTO offers (kind, person_id, buyer, seller, fee, status, created) VALUES ('contract', ?, ?, 3675, 0, 'signed', ?)",
+                params![other, g.club_id, g.date],
+            )
+            .unwrap();
+        assert!(!g.still_at(other, Some(3675)).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

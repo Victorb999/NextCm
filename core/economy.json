@@ -28,6 +28,8 @@
     "174": 1.2
   },
   "wage_clubs": { "379": 3.0, "269": 3.0, "403": 3.0, "473": 3.0 },
+  "_teto": "wage_share: o teto da folha sobre as receitas (sem isto, 70%). A League One, a League Two e a Série C italiana gastam quase tudo em salários: com 70%, os clubes delas não tinham folga para contratar.",
+  "wage_share": { "9": 0.95, "10": 0.95, "26": 0.95 },
   "clubs": [
     { "id": 8383, "name": "Real Madrid", "division": 52, "revenue": 1161.0 },
     { "id": 1283, "name": "Barcelona", "division": 52, "revenue": 974.8 },

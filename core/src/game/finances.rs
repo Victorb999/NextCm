@@ -80,6 +80,18 @@ impl Game {
         Ok(regulation::season_of(self.division_of(club)?.unwrap_or(0), &self.date))
     }
 
+    /// O teto da folha semanal do clube: as receitas × o teto da liga dele ([`finance::wage_share`]).
+    pub(super) fn wage_cap(&self, club: i32) -> Result<f64> {
+        let division: Option<i32> = self
+            .world
+            .conn
+            .prepare_cached("SELECT division_id FROM clubs WHERE id = ?")?
+            .query_row([club], |r| r.get(0))
+            .optional()?
+            .flatten();
+        Ok(self.club_base(club)? * finance::wage_share(division) / 52.0)
+    }
+
     /// Receitas de uma época normal do clube ([`finance::club_revenue`]), guardadas na primeira
     /// vez que ele aparece em cada época (pela divisão e reputação de então).
     pub(super) fn club_base(&self, club: i32) -> Result<f64> {
