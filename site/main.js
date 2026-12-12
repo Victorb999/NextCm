@@ -12,10 +12,11 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   try {
     const res = await fetch('https://api.github.com/repos/Victorb999/NextCm/releases?per_page=10')
     if (!res.ok) return fallback()
-    for (const rel of await res.json()) {
-      if (rel.draft) continue
-      const find = (end) => rel.assets.find((a) => a.name.endsWith(end))
-      const exe = find('-setup.exe')
+    const rels = (await res.json()).filter((r) => !r.draft)
+    // Cada sistema vem da versão mais nova que o tem (uma versão pode sair só para Windows).
+    const find = (end) => rels.flatMap((r) => r.assets).find((a) => a.name.endsWith(end))
+    for (const rel of rels) {
+      const exe = rel.assets.find((a) => a.name.endsWith('-setup.exe'))
       const appimage = find('.AppImage')
       const deb = find('.deb')
       if (!exe) continue

@@ -3,6 +3,22 @@
 Uma secção por versão, da mais nova para a mais antiga. A tela Sobre do jogo e as notas
 das Releases no GitHub saem deste ficheiro.
 
+## 0.1.0 beta 5
+
+- **Contrato do treinador**: renovação negociada, saída no fim e técnicos da IA que renovam ou saem
+- **Imprensa como no CM**: especulações e rumores na aba Contratos e Imprensa, com Negar, Confirmar e Sem Comentários
+- Entrevistas do mata-mata e da final, com mais perguntas
+- Insatisfação com os motivos do CM (papel, posição, salário, treinador, imprensa), também nos clubes da IA
+- Pré-contratos e avisos de contratos a acabar; estrelas só aceitam ir para clubes grandes
+- Seleções sub-21: Eurocopa Sub-21, eliminatórias, Sul-Americano e amistosos
+- Histórico do clube com todas as abas do CM, prêmios por temporada e recordes da competição
+- Reputação dos jogadores pelos títulos e pelas notas, e receita do clube pela reputação
+- Relatório mensal dos emprestados e relatório do olheiro na mesma posição
+- Placar agregado no jogo de volta, Limpar Time nas Táticas e resultados no Continuar Jogo
+- Temas Clássico CM e Claro
+- Sorteio da fase de liga por potes
+- Muito mais rápido: segundas-feiras, mercado da IA, elenco e reservas
+
 ## 0.1.0 beta 4
 
 - **Versão para Linux** (AppImage e .deb), além do instalador do Windows
