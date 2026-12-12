@@ -404,6 +404,8 @@ impl Game {
         let targets = read(&format!(
             "SELECT {roles} FROM players pl JOIN people p ON p.id = pl.person_id
              WHERE pl.finishing IS NULL OR pl.consistency IS NULL OR pl.important_matches IS NULL OR p.pressure IS NULL
+                OR pl.handling IS NULL OR pl.reflexes IS NULL OR pl.one_on_ones IS NULL OR pl.versatility IS NULL
+                OR pl.throw_ins IS NULL
              ORDER BY pl.person_id"
         ))?;
         if targets.is_empty() {
@@ -413,6 +415,8 @@ impl Game {
             "SELECT {roles} FROM players pl JOIN people p ON p.id = pl.person_id
              WHERE pl.finishing IS NOT NULL AND pl.consistency IS NOT NULL AND pl.important_matches IS NOT NULL
                AND p.pressure IS NOT NULL AND p.determination IS NOT NULL
+               AND pl.handling IS NOT NULL AND pl.reflexes IS NOT NULL AND pl.one_on_ones IS NOT NULL
+               AND pl.versatility IS NOT NULL AND pl.throw_ins IS NOT NULL
              ORDER BY pl.person_id"
         ))?;
         // Modelos por papel e por faixa de 10 de CA
@@ -543,7 +547,9 @@ mod tests {
         assert_eq!(
             count(
                 "SELECT COUNT(*) FROM players pl JOIN people p ON p.id = pl.person_id
-                 WHERE pl.finishing IS NULL OR pl.consistency IS NULL OR pl.important_matches IS NULL OR p.pressure IS NULL"
+                 WHERE pl.finishing IS NULL OR pl.consistency IS NULL OR pl.important_matches IS NULL OR p.pressure IS NULL
+                    OR pl.handling IS NULL OR pl.reflexes IS NULL OR pl.one_on_ones IS NULL OR pl.versatility IS NULL
+                    OR pl.throw_ins IS NULL"
             ),
             0
         );

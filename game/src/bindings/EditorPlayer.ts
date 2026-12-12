@@ -4,4 +4,8 @@ import type { EditorAttribute } from "./EditorAttribute";
 /**
  * Um jogador aberto no editor.
  */
-export type EditorPlayer = { id: number, name: string, club: string | null, clubId: number | null, ability: number | null, potential: number | null, attributes: Array<EditorAttribute>, };
+export type EditorPlayer = { id: number, name: string, club: string | null, clubId: number | null, 
+/**
+ * Idade na data do jogo e as posições ("D/M E"), para o cabeçalho.
+ */
+age: number | null, position: string, ability: number | null, potential: number | null, attributes: Array<EditorAttribute>, };

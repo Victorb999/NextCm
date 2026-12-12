@@ -327,13 +327,13 @@ export default function EditorPage() {
                   </option>
                 ))}
               </select>
-              <div className="flex h-[300px] flex-auto flex-col overflow-hidden rounded border border-white/15 bg-black/30">
-                <div className="flex h-6 shrink-0 items-center gap-2 border-b border-white/15 px-2 text-[12px] font-bold text-cm-lilac">
+              <div className="flex min-h-[160px] flex-1 flex-col overflow-hidden rounded border border-white/15 bg-black/30">
+                <div className="flex h-6 shrink-0 items-center gap-2 overflow-hidden border-b border-white/15 px-2 text-[12px] font-bold text-cm-lilac [scrollbar-gutter:stable]">
                   <span className="flex-1">Nome</span>
                   <span className="w-9 text-right">{kind === 'clubs' ? 'Rep.' : 'CA'}</span>
                   {kind !== 'clubs' && <span className="w-9 text-right">PA</span>}
                 </div>
-                <div className="cm-zebra min-h-0 flex-1 overflow-auto">
+                <div className="cm-zebra min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
                   {hits.map((h) => (
                     <button
                       key={h.id}
@@ -431,6 +431,10 @@ export default function EditorPage() {
                   <div className="mb-1.5 flex items-baseline gap-3">
                     <span className="font-title text-[22px] text-white">{pe.player.name}</span>
                     <span className="text-cm-magenta">{pe.player.club ?? 'Sem clube'}</span>
+                    <span className="text-[14px] text-cm-lilac">
+                      {pe.player.age != null && `${pe.player.age} anos · `}
+                      {pe.player.position}
+                    </span>
                     {playerDirty(pe) && <span className="text-[13px] text-cm-orange">Alterações por salvar</span>}
                     {notice && <span className="text-[13px] text-cm-yellow">{notice}</span>}
                     <span className="ml-auto font-mono text-[13px] text-cm-yellow">
@@ -598,7 +602,7 @@ export default function EditorPage() {
                           </div>
                         </div>
                       </div>
-                      <div className={`${BOX} mt-2`}>
+                      <div className={`${BOX} mt-2 max-w-[640px]`}>
                         <Header>Reputações e habilidades</Header>
                         <div className="grid grid-cols-2 gap-x-6">
                           <NumField

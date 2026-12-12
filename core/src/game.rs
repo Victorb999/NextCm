@@ -2420,7 +2420,8 @@ impl Game {
         } else {
             None
         };
-        let user_ai = self.selection.as_ref().is_none_or(|s| s.auto);
+        // O adjunto só faz trocas táticas no time do treinador nas férias; com ele no jogo, quem troca é ele
+        let user_ai = self.holiday.is_some();
         let rng = engine::match_rng(self.match_seed(), self.matches[i].id);
         let occasion = self.occasion(&self.matches[i])?;
         let mut live =
@@ -4783,6 +4784,17 @@ mod tests {
         assert_eq!(normal, crate::live::MAX_SUBS);
         assert_eq!(friendly.subs_left, friendly.bench.len() as i32);
         assert!(friendly.subs_left > normal);
+        // Com o treinador no jogo o adjunto não troca ninguém do time dele (só o rival troca)
+        let (mut mine, mut theirs) = (0, 0);
+        for seed in 0..10 {
+            let rng = engine::match_rng(5, seed);
+            let mut m = LiveMatch::new(w, fixture.clone(), tactics(home.id), tactics(away.id), Some(0), false, rng).unwrap();
+            m.play_out();
+            let v = m.view(&[]);
+            mine += crate::live::MAX_SUBS - v.home.subs_left;
+            theirs += crate::live::MAX_SUBS - v.away.subs_left;
+        }
+        assert!(mine == 0 && theirs > 0, "trocas do treinador {mine}, do rival {theirs}");
     }
 
     #[test]
@@ -4828,9 +4840,9 @@ mod tests {
             t
         };
         assert_eq!(titles(&news), titles(&quick.news()[..news.len()].iter().rev().cloned().collect::<Vec<_>>()));
-        let body = &news.iter().find(|n| n.kind == "competition").unwrap().body;
+        // O resumo do jogo (com os gols) entre as notícias de competição do dia
         if goals > 0 {
-            assert!(body.contains("Gols:"), "{body}");
+            assert!(news.iter().any(|n| n.kind == "competition" && n.body.contains("Gols:")));
         }
         g.save().unwrap();
         quick.save().unwrap();

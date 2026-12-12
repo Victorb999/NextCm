@@ -102,6 +102,9 @@ pub struct EditorPlayer {
     pub name: String,
     pub club: Option<String>,
     pub club_id: Option<i32>,
+    /// Idade na data do jogo e as posições ("D/M E"), para o cabeçalho.
+    pub age: Option<i32>,
+    pub position: String,
     pub ability: Option<i32>,
     pub potential: Option<i32>,
     pub attributes: Vec<EditorAttribute>,
@@ -181,7 +184,20 @@ fn build(world: &World, id: i32) -> Result<EditorPlayer> {
     for k in MENTAL {
         push(k, "mental");
     }
-    Ok(EditorPlayer { id, name, club, club_id, ability: player.current_ability, potential: player.potential_ability, attributes })
+    let today: String = world.conn.query_row("SELECT date FROM game", [], |r| r.get(0))?;
+    let age = (profile.birth_date.is_some() || profile.birth_year.is_some())
+        .then(|| crate::game::age_on(profile.birth_date.as_deref(), profile.birth_year, &today));
+    Ok(EditorPlayer {
+        id,
+        name,
+        club,
+        club_id,
+        age,
+        position: player.position,
+        ability: player.current_ability,
+        potential: player.potential_ability,
+        attributes,
+    })
 }
 
 /// Um jogador de um save fechado, com os atributos para editar.
