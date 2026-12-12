@@ -15,7 +15,7 @@ savedAt: number | null, saveVersion: number, date: string,
  */
 playSeconds: number, sizeBytes: number, 
 /**
- * A nação e "Série A, Série B (jogável)", das que não estão fora.
+ * A nação e as divisões, "Série A, Série B (jogável)", das que não estão fora.
  */
 leagues: Array<DetailLine>, 
 /**

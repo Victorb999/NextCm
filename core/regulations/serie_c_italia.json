@@ -1,0 +1,31 @@
+{
+  "competition": 26,
+  "order": 1,
+  "season": "european",
+  "managed": true,
+  "stages": [
+    {
+      "kind": "groups",
+      "name": "",
+      "legs": 2,
+      "group_size": 20,
+      "draw": "pots",
+      "entrants": {
+        "divisions": [
+          26
+        ]
+      },
+      "dates": "w31-w35 w37-w40 w42-w45 w47-w51 w2-w11 w13-w22"
+    }
+  ],
+  "promotion": {
+    "to": 25,
+    "stage": 0,
+    "group_top": 1,
+    "best_place": {
+      "place": 2,
+      "count": 1
+    },
+    "count": 4
+  }
+}

@@ -351,6 +351,11 @@ impl Game {
         self.numbers_screen()
     }
 
+    /// Os jogadores do elenco do treinador sem número (o adjunto não os escala).
+    pub(super) fn unnumbered(&self) -> Result<HashSet<i32>> {
+        Ok(squad_rows(&self.world, self.club_id)?.into_iter().filter(|r| r.1.is_none()).map(|r| r.0).collect())
+    }
+
     /// Convocados sem número para o próximo jogo do treinador (amanhã): o jogo não começa
     /// enquanto houver algum.
     pub(super) fn unnumbered_for_next_match(&self) -> Result<Vec<i32>> {
@@ -445,6 +450,18 @@ mod tests {
             if g.matches.iter().any(|m| m.date == tomorrow && (m.home_id == 7568 || m.away_id == 7568)) {
                 let star = squad_rows(&g.world, 7568).unwrap()[0].0;
                 g.world.conn.execute("UPDATE players SET squad_number = NULL, preferred_number = 10 WHERE person_id = ?", [star]).unwrap();
+                // Com o auxiliar, quem não tem número fica de fora e o jogo não espera
+                let mut auto = g.club_tactics(7568).unwrap().selection();
+                auto.auto = true;
+                g.selection = Some(auto.clone());
+                assert!(g.unnumbered_for_next_match().unwrap().is_empty(), "o adjunto não escala sem número");
+                // Escolhido pelo treinador (antes de perder o número), o jogo espera
+                auto.auto = false;
+                auto.bench.retain(|&id| id != star);
+                if !auto.starters.iter().flatten().any(|&id| id == star) {
+                    auto.starters[0] = Some(star);
+                }
+                g.selection = Some(auto);
                 break;
             }
             g.advance_day().unwrap();
@@ -466,8 +483,10 @@ mod tests {
         sel.bench.retain(|&id| id != star);
         let mut with = sel.clone();
         with.starters[0] = Some(star);
-        let err = g.set_selection(with).err().map(|e| e.to_string()).unwrap_or_default();
+        let err = g.set_selection(with.clone()).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(err.contains("número de camisa"), "sem número não entra no time: {err}");
+        // Volta escolhido (como antes de perder o número): o jogo não começa no app
+        g.selection = Some(with);
         g.set_watch(true);
         assert!(g.advance_day().is_err());
         // O Auto dá-lhe um número (o 10 se estiver livre) e o jogo segue

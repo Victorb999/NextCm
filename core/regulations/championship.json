@@ -27,11 +27,5 @@
     "stage": 0,
     "bottom": 3,
     "count": 3
-  },
-  "draw_up": {
-    "from": [
-      9
-    ],
-    "count": 3
   }
 }

@@ -469,7 +469,7 @@ impl Regulation {
     }
 }
 
-const FILES: [&str; 91] = [
+const FILES: [&str; 94] = [
     include_str!("../regulations/serie_a.json"),
     include_str!("../regulations/serie_b.json"),
     include_str!("../regulations/serie_c.json"),
@@ -491,10 +491,13 @@ const FILES: [&str; 91] = [
     include_str!("../regulations/central.json"),
     include_str!("../regulations/premier_league.json"),
     include_str!("../regulations/championship.json"),
+    include_str!("../regulations/league_one.json"),
+    include_str!("../regulations/league_two.json"),
     include_str!("../regulations/la_liga.json"),
     include_str!("../regulations/la_liga_2.json"),
     include_str!("../regulations/serie_a_italia.json"),
     include_str!("../regulations/serie_b_italia.json"),
+    include_str!("../regulations/serie_c_italia.json"),
     include_str!("../regulations/bundesliga.json"),
     include_str!("../regulations/bundesliga_2.json"),
     include_str!("../regulations/ligue_1.json"),
@@ -656,6 +659,15 @@ pub fn get(competition: i32) -> Option<&'static Regulation> {
     all().iter().find(|r| r.competition == competition)
 }
 
+/// As Séries C/B e C/C italianas do banco: no jogo, juntam-se à C/A (26).
+pub const SERIE_C_PARTS: [i32; 2] = [27, 411];
+
+/// A divisão tem calendário (uma liga com regulamento), contando as partes da Série C italiana.
+pub fn playable_division(division: i32) -> bool {
+    let d = if SERIE_C_PARTS.contains(&division) { 26 } else { division };
+    get(d).is_some_and(|r| r.managed)
+}
+
 /// O escalão de uma divisão no seu país: 0 a de cima, 1 a que sobe para ela... (pelas subidas
 /// dos regulamentos); 9 sem regulamento.
 pub fn tier(division: Option<i32>) -> i32 {
@@ -778,6 +790,18 @@ pub fn is_weekend(day: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn playable_divisions() {
+        // League One e Two, as três partes da Série C italiana; a National League não
+        for d in [9, 10, 26, 27, 411] {
+            assert!(super::playable_division(d), "{d}");
+        }
+        assert!(!super::playable_division(93));
+        // A League Two sobe 4, a League One desce 4
+        assert_eq!(super::get(10).unwrap().promotion.as_ref().unwrap().pick.top, Some(4));
+        assert_eq!(super::get(9).unwrap().relegation.as_ref().unwrap().pick.bottom, Some(4));
+    }
+
     #[test]
     fn league_phase_has_zones() {
         // Liga Europa: 1-8 às oitavas, 9-24 ao play-off, o resto eliminado

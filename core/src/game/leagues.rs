@@ -78,6 +78,15 @@ pub(super) fn comp_nations(world: &World) -> Result<HashMap<i32, i32>> {
     Ok(out)
 }
 
+/// A Série C italiana do banco vem em três divisões (C/A, C/B, C/C): o jogo junta-as na 26 e
+/// sorteia os três grupos em cada temporada.
+pub(super) fn merge_serie_c(world: &World) -> Result<()> {
+    let [b, c] = regulation::SERIE_C_PARTS;
+    world.conn.execute("UPDATE clubs SET division_id = 26 WHERE division_id IN (?, ?)", [b, c])?;
+    world.conn.execute("UPDATE competitions SET name = 'Italian Serie C', short_name = 'Serie C' WHERE id = 26", [])?;
+    Ok(())
+}
+
 /// As nações que se podem escolher (as que têm divisões com regulamento).
 pub fn league_nations(world: &World) -> Result<Vec<LeagueNation>> {
     let nations = comp_nations(world)?;
@@ -151,6 +160,32 @@ impl Game {
 
     pub(super) fn managed_ids(&self) -> String {
         self.managed_sql(None)
+    }
+
+    /// Saves de antes de uma liga ganhar regulamento (League One, League Two, Série C italiana):
+    /// a liga entra na temporada em curso se nenhum jogo do calendário cai antes de hoje; senão,
+    /// espera a próxima. Devolve se sorteou alguma.
+    pub(super) fn draw_new_leagues(&mut self) -> Result<bool> {
+        let (mut fresh, mut next_id) = (Vec::new(), self.news.iter().map(|n| n.id).max().unwrap_or(0) + 1);
+        let mut drew = false;
+        let regs: Vec<&'static regulation::Regulation> =
+            regulation::all().iter().filter(|r| r.managed && self.comp_mode(r.competition) != LeagueMode::Off).collect();
+        for reg in regs {
+            let year = regulation::season_of(reg.competition, &self.date);
+            if self.year_matches(reg.competition, year).next().is_some() {
+                continue;
+            }
+            let (before, news_before) = (self.matches.len(), fresh.len());
+            self.create_stage(reg, 0, year, &mut fresh, &mut next_id)?;
+            if self.matches[before..].iter().any(|m| m.date < self.date) {
+                self.matches.truncate(before);
+                fresh.truncate(news_before);
+                continue;
+            }
+            drew |= self.matches.len() > before;
+        }
+        self.news.splice(0..0, fresh.into_iter().rev());
+        Ok(drew)
     }
 }
 

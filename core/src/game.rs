@@ -1094,11 +1094,19 @@ impl Game {
             };
             // Calendários da época de transição e da época europeia, sorteados com a seed do jogo
             let (mut fresh, mut next_id) = (Vec::new(), 2);
+            leagues::merge_serie_c(&game.world)?;
             game.competitions = competition_names(&game.world, &[])?;
             // As ligas escolhidas no "Escolher Campeonato(s)" (sem escolha: todas jogáveis)
             game.comp_nations = leagues::comp_nations(&game.world)?;
-            let club_nation: Option<i32> =
-                game.world.conn.query_row("SELECT nation_id FROM clubs WHERE id = ?", [new.club_id], |r| r.get(0)).unwrap_or(None);
+            let (club_nation, division): (Option<i32>, Option<i32>) = game
+                .world
+                .conn
+                .query_row("SELECT nation_id, division_id FROM clubs WHERE id = ?", [new.club_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap_or((None, None));
+            // Só clubes de uma liga com calendário (as divisões sem regulamento não jogam)
+            if !division.is_some_and(regulation::playable_division) {
+                return Err(Error::Invalid("Escolha um clube de uma liga com calendário.".into()));
+            }
             crate::progress::set("Escolhendo as ligas…", 0.15);
             game.set_league_modes(&new.leagues, club_nation)?;
             // Como o CM ao começar: os atributos que o patch não define são gerados
@@ -1926,6 +1934,12 @@ impl Game {
         if game.extend_expired_coaches()? > 0 {
             game.unsaved = true;
         }
+        // Saves de antes da League One, da League Two e da Série C italiana
+        leagues::merge_serie_c(&game.world)?;
+        game.competitions = competition_names(&game.world, &game.matches)?;
+        if game.draw_new_leagues()? {
+            game.unsaved = true;
+        }
         if redraw {
             let (mut fresh, mut next_id) = (Vec::new(), game.news.iter().map(|n| n.id).max().unwrap_or(0) + 1);
             let year = game.season();
@@ -2740,14 +2754,26 @@ impl Game {
         if club != self.club_id || self.sacked() {
             return Ok((self.world.auto_tactics(club, Some(&state), Instructions::default())?, None));
         }
+        // Sem número só joga quem o treinador escolheu (e aí o jogo espera o número): o adjunto,
+        // ao escalar ou cobrir um indisponível, não os põe (um reforço chegado no dia, por exemplo)
+        let chosen: HashSet<i32> = match &self.selection {
+            Some(sel) if !sel.auto => sel.starters.iter().flatten().chain(&sel.bench).copied().collect(),
+            _ => HashSet::new(),
+        };
+        let mut pick = state.clone();
+        for id in self.unnumbered()? {
+            if let Some(a) = pick.get_mut(&id).filter(|_| !chosen.contains(&id)) {
+                a.injured = true;
+            }
+        }
         match &self.selection {
             Some(sel) if !sel.auto => {
                 let mut sel = sel.clone();
-                let changes = self.world.cover_unavailable(club, &mut sel, &state)?;
+                let changes = self.world.cover_unavailable(club, &mut sel, &pick)?;
                 Ok((self.world.tactics_from_selection(club, &sel, Some(&state))?, Some(changes)))
             }
-            Some(sel) => Ok((self.world.assistant_tactics(club, Some(&state), sel)?, None)),
-            None => Ok((self.world.auto_tactics(club, Some(&state), Instructions::default())?, None)),
+            Some(sel) => Ok((self.world.assistant_tactics(club, Some(&pick), sel)?, None)),
+            None => Ok((self.world.auto_tactics(club, Some(&pick), Instructions::default())?, None)),
         }
     }
 

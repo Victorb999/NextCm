@@ -65,10 +65,10 @@ export default function ManagerStep({
 }) {
   const nation = clubNation === null ? undefined : profiles.get(clubNation)
 
-  // Clubes por divisão, como na tela da nação
+  // Clubes por divisão, como na tela da nação (só as ligas com calendário, o core diz)
   const groups: PickGroup[] = useMemo(() => {
     const map = new Map<string, PickGroup>()
-    for (const c of nation?.clubs ?? []) {
+    for (const c of nation?.clubs.filter((c) => c.playable) ?? []) {
       const key = c.division ?? 'Sem divisão'
       if (!map.has(key)) map.set(key, { title: key, items: [] })
       map.get(key)!.items.push({ id: c.club.id, label: c.club.shortName })

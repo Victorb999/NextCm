@@ -1,0 +1,37 @@
+{
+  "competition": 10,
+  "order": 1,
+  "season": "european",
+  "managed": true,
+  "stages": [
+    {
+      "kind": "league",
+      "name": "",
+      "legs": 2,
+      "entrants": {
+        "divisions": [
+          10
+        ]
+      },
+      "dates": "w31-w35 w37-w40 w42-w45 w47-w51 w2-w11 w13-w22 m35 m39 m44 m49 m3 m6 m9 m16"
+    }
+  ],
+  "promotion": {
+    "to": 9,
+    "stage": 0,
+    "top": 4,
+    "count": 4
+  },
+  "relegation": {
+    "to": 93,
+    "stage": 0,
+    "bottom": 2,
+    "count": 2
+  },
+  "draw_up": {
+    "from": [
+      93
+    ],
+    "count": 2
+  }
+}

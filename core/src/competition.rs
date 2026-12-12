@@ -37,6 +37,8 @@ pub struct ClubListItem {
     pub nation: Option<String>,
     pub division: Option<String>,
     pub reputation: Option<i32>,
+    /// Numa liga com calendário: o Novo Jogo só deixa escolher estes.
+    pub playable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -143,19 +145,21 @@ impl World {
     /// Clubes de uma consulta `SELECT c.id ... ORDER BY ...` com nação, divisão e reputação.
     pub(crate) fn club_list(&self, sql_where: &str, id: i32) -> Result<Vec<ClubListItem>> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT c.id, n.name, d.short_name, c.reputation
+            "SELECT c.id, n.name, d.short_name, c.reputation, c.division_id
              FROM clubs c
              LEFT JOIN nations n ON n.id = c.nation_id
              LEFT JOIN competitions d ON d.id = c.division_id
              WHERE {sql_where}
              ORDER BY c.reputation DESC, c.name"
         ))?;
-        let rows: Vec<(i32, Option<String>, Option<String>, Option<i32>)> =
-            stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+        type Row = (i32, Option<String>, Option<String>, Option<i32>, Option<i32>);
+        let rows: Vec<Row> =
+            stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
         let mut out = Vec::with_capacity(rows.len());
-        for (club_id, nation, division, reputation) in rows {
+        for (club_id, nation, division, reputation, division_id) in rows {
             if let Some(club) = self.club_ref(Some(club_id))? {
-                out.push(ClubListItem { club, nation, division, reputation });
+                let playable = division_id.is_some_and(crate::regulation::playable_division);
+                out.push(ClubListItem { club, nation, division, reputation, playable });
             }
         }
         Ok(out)
