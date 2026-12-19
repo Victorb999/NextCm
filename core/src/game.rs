@@ -4471,8 +4471,13 @@ mod tests {
         for s in &after.starters {
             let p = s.player.as_ref().unwrap();
             if before.contains(&p.id) && !p.injured && !p.suspended {
-                // Jogou pelo menos uma parte (o adjunto pode tê-lo trocado ao intervalo)
-                assert!(p.condition.unwrap() < 92, "{} jogou e está a {:?}", p.list_name, p.condition);
+                // Jogou pelo menos uma parte (o adjunto pode tê-lo trocado ao intervalo); o goleiro cansa pouco
+                let c = p.condition.unwrap();
+                if s.role == "GR" {
+                    assert!((90..100).contains(&c), "o goleiro {} está a {c}", p.list_name);
+                } else {
+                    assert!(c < 92, "{} jogou e está a {c}", p.list_name);
+                }
             }
         }
         // Os suplentes não jogaram ou entraram já na segunda parte

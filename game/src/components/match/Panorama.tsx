@@ -202,7 +202,7 @@ export function Panorama({
             </div>
             <ShootoutList view={view} kicks={said.filter((l) => (l.kind === 'pen' || l.kind === 'penmiss') && l.last)} small />
             {motm && (
-              <div className="flex min-w-[360px] flex-col items-center rounded-lg border-2 border-cm-yellow bg-black/70 px-8 py-2">
+              <div className="flex min-w-[360px] flex-col items-center rounded-lg bg-black/70 px-8 py-2">
                 <span className="text-[13px] font-bold font-mono uppercase tracking-wider text-cm-yellow">Melhor em Campo</span>
                 <span className="font-title text-[28px] font-bold leading-tight text-white">
                   {motm.player.listName.split(', ').reverse().join(' ')}

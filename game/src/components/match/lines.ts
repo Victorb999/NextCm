@@ -19,6 +19,8 @@ export type Line = {
   kind: string
   playerId: number | null
   last: boolean
+  /** O resumo do lance inteiro (o gol com a assistência), para o aviso na tela. */
+  summary?: string
 }
 
 /** A bola parou (saiu, falta, golo, defesa, substituição...): é aí que se pode ir às Tácticas. */
@@ -28,6 +30,14 @@ export const isStoppage = (l: Line) =>
 
 /** A frase do golo em si ("GOLO! ..."), a última de cada lance de golo. */
 export const isGoalLine = (l: Line) => l.kind === 'goal' && l.text.startsWith('GOL')
+
+/** O aviso grande na tela: gols, expulsões e lesões, quando o relato chega à frase. */
+export function flashOf(l: Line): { title: string; text: string } | null {
+  if (isGoalLine(l)) return { title: 'GOOOL!', text: l.summary ?? l.text }
+  if (l.kind === 'red' && l.last) return { title: 'EXPULSÃO!', text: l.text }
+  if (l.kind === 'injury' && l.last) return { title: 'LESÃO', text: l.text }
+  return null
+}
 
 /** Um pênalti convertido na disputa de pênaltis (a frase "X marcou!"). */
 export const isPenGoal = (l: Line) => l.kind === 'pen' && l.last

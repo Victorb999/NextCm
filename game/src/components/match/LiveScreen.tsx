@@ -9,7 +9,8 @@ import { MATCH_SPEEDS, getSettings, saveSettings, useSettings } from '../../sett
 import LiveTactics from '../LiveTactics'
 import { AnalysisPane, PostMatchPane } from '../PreMatch'
 import TalkPanel from '../TalkPanel'
-import { clubBand, isStoppage, isGoalLine, isPenGoal, manOfTheMatch, matchTab, pensSaid } from './lines'
+import { clubBand, flashOf, isStoppage, isGoalLine, isPenGoal, manOfTheMatch, matchTab, pensSaid } from './lines'
+import { EventFlash } from './EventFlash'
 import type { Line, Pane } from './lines'
 import { ScoreBand } from './ScoreBand'
 import { Panorama } from './Panorama'
@@ -84,6 +85,10 @@ export function LiveScreen({
   const [finishing, setFinishing] = useState(false)
   const [lines, setLines] = useState<Line[]>([])
   const [shown, setShown] = useState(0)
+  // O aviso grande do último lance que conta (gol, expulsão, lesão)
+  const [flash, setFlash] = useState<{ title: string; text: string; side: number | null; at: number } | null>(null)
+  // Lesão ou expulsão do treinador: o relato espera o aviso sumir e só então abre as Táticas
+  const [held, setHeld] = useState<0 | 1 | null>(null)
   // No fim, depois de o relato contar o apito final, abre o Pós-Jogo (uma vez)
   const postShown = useRef(false)
   const finishedSaid = !!view?.finished && shown >= lines.length
@@ -109,6 +114,7 @@ export function LiveScreen({
           kind: e.kind,
           playerId: e.playerId,
           last: i === e.lines.length - 1,
+          summary: e.text,
         })),
       ),
     )
@@ -140,7 +146,7 @@ export function LiveScreen({
   // O relato e o relógio: primeiro mostra as frases por dizer, uma de cada vez; com
   // tudo dito e o jogo a correr, joga o minuto seguinte
   useEffect(() => {
-    if (!view || finishing || !active) return
+    if (!view || finishing || !active || held !== null) return
     if (shown < lines.length) {
       const t = setTimeout(
         () => {
@@ -154,7 +160,7 @@ export function LiveScreen({
             setInjuryNote(
               `${p ? p.listName.split(', ').reverse().join(' ') : 'Um jogador'} está lesionado e não pode continuar. Faça a substituição.`,
             )
-            openWaiting(l.side as 0 | 1)
+            setHeld(l.side as 0 | 1)
           }
           // Uma expulsão (de qualquer lado): o jogo pára nas Tácticas do treinador para reorganizar o time
           else if (l.kind === 'red' && l.last && l.side !== null && view.userSide !== null && !view.finished) {
@@ -166,7 +172,7 @@ export function LiveScreen({
                 ? `${name} foi expulso: o time está com um a menos. Reorganize as posições.`
                 : `${name} foi expulso: o ${team.club.shortName} está com um a menos. Aproveite para atacar.`,
             )
-            openWaiting(view.userSide as 0 | 1)
+            setHeld(view.userSide as 0 | 1)
           }
           // Tácticas pedidas: abrem na primeira paragem depois do pedido
           else if (waiting && shown + 1 > waiting.from && isStoppage(l)) openWaiting(waiting.side)
@@ -207,7 +213,7 @@ export function LiveScreen({
     )
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, lines, shown, running, stepping, tactics, finishing, speed.ms, waiting, active])
+  }, [view, lines, shown, running, stepping, tactics, finishing, speed.ms, waiting, active, held])
 
   // Os sons da partida: a torcida com o jogo a correr, e cada frase nova dita (não as de
   // um jogo retomado a meio) com o seu som
@@ -224,6 +230,8 @@ export function LiveScreen({
     if (before === null || shown !== before + 1 || !active) return
     const l = lines[shown - 1]
     if (!l) return
+    const f = flashOf(l)
+    if (f) setFlash({ ...f, side: l.side, at: shown })
     if (isGoalLine(l)) sound.goal(l.side === 0)
     else if (l.kind === 'start') sound.whistleShort()
     else if (l.kind === 'half') sound.whistleShort()
@@ -233,6 +241,19 @@ export function LiveScreen({
     else if (l.kind === 'goal' || l.kind === 'save' || l.kind === 'miss' || l.kind === 'penmiss') sound.crowdSurge()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown])
+
+  const closeFlash = () => {
+    setFlash(null)
+    if (held !== null) openWaiting(held)
+    setHeld(null)
+  }
+  // O aviso some sozinho, mais devagar quanto mais lento o relato
+  useEffect(() => {
+    if (!flash) return
+    const t = setTimeout(closeFlash, Math.min(5000, Math.max(1500, speed.ms * 4)))
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flash, speed.ms, held])
 
   // Empatado no fim, com o relato dito: as Táticas abrem para a ordem dos batedores e, ao
   // sair delas, a disputa começa (como no CM)
@@ -417,7 +438,16 @@ export function LiveScreen({
         </div>
       </aside>
 
-      <main className="flex min-w-0 flex-1 flex-col gap-1.5 p-2">
+      <main className="relative flex min-w-0 flex-1 flex-col gap-1.5 p-2">
+        {flash && (
+          <EventFlash
+            key={flash.at}
+            title={flash.title}
+            text={flash.text}
+            club={flash.side === null ? null : (flash.side === 0 ? view.home : view.away).club}
+            onClose={closeFlash}
+          />
+        )}
         {talk ? (
           <TalkPanel onClose={() => setTalk(false)} />
         ) : tactics !== null ? (

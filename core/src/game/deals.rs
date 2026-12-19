@@ -3636,6 +3636,24 @@ Palmeiras fez uma nova proposta."
         g.precontracts_due(&mut fresh, &mut id).unwrap();
         assert_eq!(g.facts(pre).unwrap().unwrap().club, Some(PALMEIRAS));
         assert!(fresh.iter().any(|n| n.title.contains("chega ao clube")));
+        // Um homônimo transferido no mesmo dia não fica com a notícia dele
+        let double: i32 = g.world.conn.query_row("SELECT MAX(person_id) FROM players WHERE person_id <> ?", [pre], |r| r.get(0)).unwrap();
+        assert!(double > pre);
+        g.world
+            .conn
+            .execute(
+                "UPDATE people SET club_id = ?, display_name = (SELECT display_name FROM people WHERE id = ?) WHERE id = ?",
+                [FLAMENGO, pre, double],
+            )
+            .unwrap();
+        g.log_transfer(double, Some(FLAMENGO), None, 0, "return").unwrap();
+        let arrival = fresh.iter().find(|n| n.title.contains("chega ao clube")).unwrap().clone();
+        let news = arrival.id;
+        g.news.push(arrival);
+        assert_eq!(g.news_subject(news).unwrap().unwrap().id, pre);
+        // Sem a proposta, o do elenco ganha na mesma
+        g.news.last_mut().unwrap().offer_id = None;
+        assert_eq!(g.news_subject(news).unwrap().unwrap().id, pre);
 
         // Contrato já acabado (passou o corte do fim de época): está livre, não há pré-contrato
         let (gone, _) = for_sale(&g)[4];

@@ -80,7 +80,7 @@ export default function FindDialog({
             placeholder="Nome do clube, nação, competição, jogador ou staff…"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && onClose()}
-            className="mt-1.5 w-full rounded border border-[#1d3a1f] bg-black px-2 py-1 text-[17px] text-cm-yellow outline-none"
+            className="w-full rounded border border-[#1d3a1f] bg-black px-2 py-1 text-[17px] text-cm-yellow outline-none"
           />
         }
       >
@@ -90,7 +90,7 @@ export default function FindDialog({
           {groups
             .filter(([, hits]) => hits.length > 0)
             .map(([label, hits]) => (
-              <div key={label} className="mb-2">
+              <div key={label} className="mb-2 cm-zebra">
                 <div className="font-title text-[17px] leading-7 text-cm-yellow">{label}</div>
                 {hits.map((h) => (
                   <button

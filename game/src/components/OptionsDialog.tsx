@@ -144,7 +144,7 @@ export default function OptionsDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/50 p-4">
-      <div className="cm-dialog-in flex h-[min(620px,100%)] w-[720px] max-w-full flex-col overflow-hidden rounded-lg border-2 border-cm-dlgborder bg-cm-dlg shadow-[0_12px_32px_rgba(0,0,0,0.7)]">
+      <div className="cm-dialog-in flex h-[min(620px,100%)] w-[720px] max-w-full flex-col overflow-hidden rounded-lg bg-cm-dlg shadow-[0_12px_32px_rgba(0,0,0,0.7)]">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-cm-dlgline px-4">
           <span className="size-2 rounded-full bg-cm-mint" />
           <span className="font-mono font-bold uppercase tracking-[0.12em] text-white">Configurações do Jogo</span>

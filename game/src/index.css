@@ -536,6 +536,33 @@ body {
   animation: cm-score-pop 260ms var(--ease-out);
 }
 
+/* O aviso de um lance (gol, expulsão) treme ao entrar */
+@keyframes cm-shake {
+  0% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+  15% {
+    opacity: 1;
+    transform: scale(1) translateX(-10px) rotate(-1deg);
+  }
+  30% {
+    transform: translateX(9px) rotate(1deg);
+  }
+  45% {
+    transform: translateX(-6px);
+  }
+  60% {
+    transform: translateX(4px);
+  }
+  75% {
+    transform: translateX(-2px);
+  }
+}
+.cm-shake {
+  animation: cm-shake 520ms var(--ease-out);
+}
+
 /* Desligadas nas Opções ou pelo sistema: tudo instantâneo (menos a barra de carregamento) */
 [data-motion='off'] *:not(.cm-progress) {
   animation: none !important;

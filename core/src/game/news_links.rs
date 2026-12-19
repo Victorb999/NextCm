@@ -1,8 +1,8 @@
 //! Ligações das notícias: os nomes de jogadores, staff e clubes que uma notícia cita, para a
 //! tela de Notícias os mostrar como ligações (um clique abre o perfil ou o clube). Calculado
 //! na hora: cada sequência de palavras do texto que comece por maiúscula é procurada nos
-//! nomes da base de dados. Num nome repetido ganha quem está perto do treinador (o plantel,
-//! as propostas, as transferências do dia), depois o clube e, por fim, o jogador mais capaz.
+//! nomes da base de dados. Num nome repetido ganha a pessoa da proposta da notícia, depois quem
+//! está perto do treinador (o plantel, as transferências do dia, as outras propostas), depois o clube e, por fim, o jogador mais capaz.
 
 use std::collections::{HashMap, HashSet};
 
@@ -126,15 +126,18 @@ impl Game {
         // As pessoas perto do treinador: o plantel e o staff, as das propostas, as das
         // transferências desse dia, as das listas dos olheiros e as do jogo das reservas da notícia
         let reserve_fixture = n.link.as_deref().and_then(|l| l.strip_prefix("sheet:-")).and_then(|f| f.parse::<i32>().ok()).unwrap_or(0);
+        // Da menos para a mais provável: num nome repetido fica a última
         let near: HashMap<String, i32> = conn
             .prepare_cached(
-                "SELECT id, display_name FROM people WHERE club_id = ?1
-                 UNION SELECT p.id, p.display_name FROM people p JOIN offers o ON o.person_id = p.id
-                 UNION SELECT p.id, p.display_name FROM people p JOIN transfers t ON t.person_id = p.id WHERE t.date = ?2
-                 UNION SELECT p.id, p.display_name FROM people p JOIN scout_finds f ON f.person_id = p.id
-                 UNION SELECT p.id, p.display_name FROM people p JOIN reserve_apps a ON a.person_id = p.id WHERE a.fixture = ?3",
+                "SELECT p.id, p.display_name, 0 AS rank FROM people p JOIN scout_finds f ON f.person_id = p.id
+                 UNION SELECT p.id, p.display_name, 1 FROM people p JOIN offers o ON o.person_id = p.id
+                 UNION SELECT p.id, p.display_name, 2 FROM people p JOIN transfers t ON t.person_id = p.id WHERE t.date = ?2
+                 UNION SELECT p.id, p.display_name, 3 FROM people p JOIN reserve_apps a ON a.person_id = p.id WHERE a.fixture = ?3
+                 UNION SELECT id, display_name, 4 FROM people WHERE club_id = ?1
+                 UNION SELECT p.id, p.display_name, 5 FROM people p JOIN offers o ON o.person_id = p.id WHERE o.id = ?4
+                 ORDER BY rank, 1",
             )?
-            .query_map(rusqlite::params![self.club_id, n.date, reserve_fixture], |r| Ok((r.get::<_, String>(1)?, r.get(0)?)))?
+            .query_map(rusqlite::params![self.club_id, n.date, reserve_fixture, n.offer_id], |r| Ok((r.get::<_, String>(1)?, r.get(0)?)))?
             .collect::<rusqlite::Result<_>>()?;
         // Os clubes pelo nome e pelo nome curto (num nome repetido, o de mais reputação)
         let mut clubs: HashMap<String, (i32, i32)> = HashMap::new();

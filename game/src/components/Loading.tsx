@@ -40,9 +40,7 @@ export default function Loading({
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/50">
       {/* A moldura dos diálogos verdes (DialogFrame): título escuro e a área verde */}
-      <div
-        className={`${days ? 'w-[720px]' : 'w-[460px]'} rounded-lg border-2 border-cm-dlgborder bg-cm-dlg p-2 shadow-[0_12px_32px_rgba(0,0,0,0.7)]`}
-      >
+      <div className={`${days ? 'w-[720px]' : 'w-[460px]'} rounded-lg bg-cm-dlg p-2 shadow-[0_12px_32px_rgba(0,0,0,0.7)]`}>
         <div className="flex h-12 items-center justify-center rounded bg-black/40 font-sans text-2xl font-bold uppercase text-white">
           {title}
         </div>

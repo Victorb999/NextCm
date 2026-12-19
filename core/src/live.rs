@@ -1506,13 +1506,16 @@ impl LiveMatch {
     }
 
     /// Cansaço: 20% (Resistência 20) a 28% (1) num jogo inteiro, mais 3% com Pressão.
+    /// O goleiro cansa um terço e não pressiona.
     fn tire(&mut self, side: usize) {
         let team_pressing = self.teams[side].tactics.instructions.pressing;
         let pressing = if team_pressing { 3.0 } else { 0.0 };
+        let gk = self.teams[side].goalkeeper();
         for i in self.teams[side].on_pitch() {
             let extra = self.teams[side].orders(i).extra_drain(team_pressing);
             let p = &mut self.teams[side].players[i];
-            let drain = 28.0 - (p.prof.stamina - 1.0) * 8.0 / 19.0 + pressing + extra;
+            let base = 28.0 - (p.prof.stamina - 1.0) * 8.0 / 19.0;
+            let drain = if gk == Some(i) { base / 3.0 } else { base + pressing + extra };
             p.condition = (p.condition - drain / 90.0).max(0.0);
         }
     }
