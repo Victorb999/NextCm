@@ -79,7 +79,6 @@ macro_rules! world_command {
 world_command!(list_nations() -> Vec<NationOption>);
 world_command!(list_continents() -> Vec<ContinentRef>);
 world_command!(list_competitions() -> Vec<CompetitionListItem>);
-world_command!(get_competition(id: i32) -> CompetitionProfile);
 world_command!(list_nations_full() -> Vec<NationListItem>);
 world_command!(get_nation(id: i32) -> NationProfile);
 
@@ -95,6 +94,7 @@ macro_rules! session_command {
     };
 }
 
+session_command!(get_competition(id: i32) -> CompetitionProfile);
 session_command!(get_person(id: i32) -> PersonProfile);
 session_command!(get_club(id: i32) -> ClubProfile);
 session_command!(get_club_tactics(id: i32) -> ClubTactics);

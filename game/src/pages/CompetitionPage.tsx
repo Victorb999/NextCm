@@ -1,16 +1,19 @@
 import { Trophy } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from '../api'
 import type { ClubRef } from '../bindings/ClubRef'
+import type { CompetitionListItem } from '../bindings/CompetitionListItem'
 import type { CompetitionProfile } from '../bindings/CompetitionProfile'
 import type { Fixture } from '../bindings/Fixture'
 import type { StageView } from '../bindings/StageView'
 import type { StandingRow } from '../bindings/StandingRow'
 import type { TableZone } from '../bindings/TableZone'
 import type { TieView } from '../bindings/TieView'
+import CascadeMenu from '../components/CascadeMenu'
 import { FixtureRows, RoundGames } from '../components/Fixtures'
 import { BottomBar, Empty, ErrorBox, Link, Panel, PurpleMenu, ScreenHeader, Tabs } from '../components/Screen'
+import { sameNation } from '../competitionsMenu'
 import { continentPt } from '../continents'
 import { matchDate } from '../format'
 import { useGame } from '../game'
@@ -437,6 +440,44 @@ function Results({ fixtures, own }: { fixtures: Fixture[]; own?: number }) {
   )
 }
 
+/** A setinha do CM ao lado do título: as outras competições do país (ou do continente). */
+function SiblingsButton({ id }: { id: number }) {
+  const nav = useNav()
+  const [all, setAll] = useState<CompetitionListItem[]>([])
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    api.listCompetitions().then(setAll, () => {})
+  }, [])
+  const close = useCallback(() => setMenu(null), [])
+  const items = sameNation(all, id)
+  if (items.length < 2) return null
+  return (
+    <>
+      <button
+        data-menu-anchor
+        className="cm-purple flex h-11 w-6 items-center justify-center text-[10px]"
+        title="Outras competições"
+        aria-label="Outras competições"
+        aria-expanded={menu !== null}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          setMenu((m) => (m ? null : { x: r.right + 2, y: r.top }))
+        }}
+      >
+        ▶
+      </button>
+      {menu && (
+        <CascadeMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={close}
+          items={items.map((c) => ({ label: c.shortName || c.name, onSelect: () => nav.go({ kind: 'competition', id: c.id }) }))}
+        />
+      )}
+    </>
+  )
+}
+
 /** Competição: abre na Classificação (ou na aba pedida, ex.: Resultados depois de um jogo). */
 export default function CompetitionPage({ id, initialTab }: { id: number; initialTab?: string }) {
   const nav = useNav()
@@ -486,8 +527,11 @@ export default function CompetitionPage({ id, initialTab }: { id: number; initia
       {/* O cabeçalho das outras telas; a taça no azul das competições do CM */}
       <ScreenHeader
         icon={
-          <span className="flex size-11 items-center justify-center rounded bg-[#1e9cf0] text-white">
-            <Trophy size={22} />
+          <span className="flex items-center gap-1.5">
+            <SiblingsButton id={id} />
+            <span className="flex size-11 items-center justify-center rounded bg-[#1e9cf0] text-white">
+              <Trophy size={22} />
+            </span>
           </span>
         }
         eyebrow={

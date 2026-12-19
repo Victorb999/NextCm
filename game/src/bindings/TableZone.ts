@@ -5,7 +5,7 @@
  */
 export type TableZone = { from: number, to: number, 
 /**
- * "continental", "continental2", "continental3", "promotion", "relegation".
+ * "continental", "continental2", "continental3", "promotion", "playoff", "relegation".
  */
 kind: string, label: string, 
 /**

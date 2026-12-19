@@ -77,7 +77,7 @@ pub struct CompetitionProfile {
 pub struct TableZone {
     pub from: i32,
     pub to: i32,
-    /// "continental", "continental2", "continental3", "promotion", "relegation".
+    /// "continental", "continental2", "continental3", "promotion", "playoff", "relegation".
     pub kind: String,
     pub label: String,
     /// Conta a partir do último lugar.
@@ -166,6 +166,11 @@ impl World {
     }
 
     pub fn get_competition(&self, id: i32) -> Result<CompetitionProfile> {
+        self.competition_with(id, crate::regulation::zones(id))
+    }
+
+    /// A competição com as faixas dadas (num jogo, as da época em curso).
+    pub(crate) fn competition_with(&self, id: i32, zones: Vec<crate::regulation::Zone>) -> Result<CompetitionProfile> {
         let base = self
             .conn
             .prepare_cached(
@@ -200,7 +205,7 @@ impl World {
         };
 
         comp.clubs = self.club_list("c.is_national_team = 0 AND ?1 IN (c.division_id, c.reserve_division_id)", id)?;
-        for z in crate::regulation::zones(id) {
+        for z in zones {
             let target = z.competition.map(|c| {
                 crate::regulation::all()
                     .iter()

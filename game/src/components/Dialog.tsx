@@ -56,7 +56,7 @@ export function DialogFrame({
           </button>
         )}
       </div>
-      <div className="flex shrink-0 items-center p-2">{header}</div>
+      {header && <div className="flex shrink-0 items-center p-2">{header}</div>}
       <div className="min-h-0 flex-1 overflow-auto  px-3 py-2  bg-cm-dlgfield ">{children}</div>
       {footer && <div className="mt-2 flex shrink-0 gap-1">{footer}</div>}
       {!footer && (onCancel || onOk) && (

@@ -104,6 +104,9 @@ pub struct Pick {
     /// Os N primeiros da classificação.
     #[serde(default)]
     pub top: Option<usize>,
+    /// Com `top`: sem os primeiros `skip` (o playoff de acesso, sem os que já subiram).
+    #[serde(default)]
+    pub skip: usize,
     /// Os N últimos da classificação.
     #[serde(default)]
     pub bottom: Option<usize>,
@@ -390,6 +393,9 @@ pub struct Movement {
     pub count: Option<usize>,
     #[serde(flatten)]
     pub pick: Pick,
+    /// Quem mais sobe: o vencedor do playoff de acesso (a última fase, que não dá o título).
+    #[serde(default)]
+    pub playoff: Option<Pick>,
 }
 
 /// Subida de uma divisão parada (a 3ª): sorteio pesado pela força entre os clubes de `from`.
@@ -414,6 +420,9 @@ pub struct Regulation {
     /// Divisão cujos plantéis evoluem, renovam contratos e recebem juniores (marco 3.5).
     #[serde(default)]
     pub managed: bool,
+    /// Empatados em pontos, conta primeiro o saldo de gols e só depois as vitórias (Inglaterra).
+    #[serde(default)]
+    pub goal_difference_first: bool,
     /// Datas da fase 0 na época de transição, a do ano em que o jogo começa (só as competições que jogam nela).
     #[serde(default)]
     pub transition_dates: Option<String>,
@@ -456,6 +465,16 @@ impl Regulation {
     /// Uma competição de selecções.
     pub fn is_national(&self) -> bool {
         self.season == SeasonKind::International
+    }
+
+    /// Pára durante o Mundial de selecções (as competições brasileiras, com datas próprias nesse ano).
+    pub fn stops_for_world_cup(&self) -> bool {
+        self.stages.iter().any(|s| s.world_cup_dates.is_some() || s.rounds.iter().any(|r| r.world_cup_dates.is_some()))
+    }
+
+    /// A fase do playoff de acesso: o campeão é o da fase de liga, antes dela.
+    pub fn playoff_stage(&self) -> Option<usize> {
+        self.promotion.as_ref()?.playoff.as_ref()?.stage
     }
 
     /// Só eliminatórias (copas e supertaças).
@@ -573,7 +592,7 @@ pub struct Zone {
     pub from: usize,
     pub to: usize,
     /// "continental" (a primeira competição com vagas), "continental2", "continental3",
-    /// "promotion", "relegation".
+    /// "promotion", "playoff", "relegation".
     pub kind: &'static str,
     /// A competição para onde vão (vagas, subida ou descida).
     pub competition: Option<i32>,
@@ -609,6 +628,23 @@ pub fn zones(competition: i32) -> Vec<Zone> {
         if let Some(top) = reg.promotion.as_ref().and_then(|m| m.pick.top) {
             let to = reg.promotion.as_ref().map(|m| m.to);
             zones.push(Zone { from: 1, to: top, kind: "promotion", competition: to, from_bottom: false, label: None });
+            if let Some((st, p)) = reg.playoff_stage().and_then(|s| Some((&reg.stages[s], reg.stages[s].entrants.previous.as_ref()?))) {
+                let zone = |from, to, label: &str| Zone {
+                    from,
+                    to,
+                    kind: "playoff",
+                    competition: None,
+                    from_bottom: false,
+                    label: Some(label.into()),
+                };
+                let (from, to) = (p.skip + 1, p.top.unwrap_or(p.skip));
+                if st.byes > 0 {
+                    zones.push(zone(from, p.skip + st.byes, "Playoff de acesso (direto nas semifinais)"));
+                    zones.push(zone(p.skip + st.byes + 1, to, "Playoff de acesso (eliminatória)"));
+                } else {
+                    zones.push(zone(from, to, "Playoff de acesso"));
+                }
+            }
         }
         if let Some(bottom) = reg.relegation.as_ref().and_then(|m| m.pick.bottom) {
             let to = reg.relegation.as_ref().map(|m| m.to);
@@ -797,8 +833,9 @@ mod tests {
             assert!(super::playable_division(d), "{d}");
         }
         assert!(!super::playable_division(93));
-        // A League Two sobe 4, a League One desce 4
-        assert_eq!(super::get(10).unwrap().promotion.as_ref().unwrap().pick.top, Some(4));
+        // A League Two sobe 4 (3 e o vencedor do playoff), a League One desce 4
+        assert_eq!(super::get(10).unwrap().promotion.as_ref().unwrap().pick.top, Some(3));
+        assert_eq!(super::get(10).unwrap().promotion.as_ref().unwrap().count, Some(4));
         assert_eq!(super::get(9).unwrap().relegation.as_ref().unwrap().pick.bottom, Some(4));
     }
 

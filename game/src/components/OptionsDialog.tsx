@@ -179,6 +179,14 @@ export default function OptionsDialog({ onClose }: { onClose: () => void }) {
               <Row label="Velocidade Comentário">
                 <Cycle options={MATCH_SPEEDS} value={s.matchSpeed} onChange={(matchSpeed) => set({ matchSpeed })} />
               </Row>
+              <Row label="Avisos na Partida">
+                <Option selected={s.matchFlash} onClick={() => set({ matchFlash: true })}>
+                  Sim
+                </Option>
+                <Option selected={!s.matchFlash} onClick={() => set({ matchFlash: false })}>
+                  Não
+                </Option>
+              </Row>
               <Row label="Salvamento Automático">
                 <Cycle options={AUTOSAVES} value={s.autosave} onChange={(autosave) => set({ autosave })} />
               </Row>

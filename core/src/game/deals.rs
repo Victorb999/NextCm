@@ -569,9 +569,34 @@ impl Game {
         Ok(self.world.conn.query_row("SELECT COALESCE(cash, 0) FROM clubs WHERE id = ?", [club], |r| r.get(0))?)
     }
 
+    /// Tipo de época de um clube: o da liga dele ou, sem regulamento, o das ligas do país.
     pub(super) fn kind_of(&self, club: i32) -> Result<SeasonKind> {
-        let division: Option<i32> = self.world.conn.query_row("SELECT division_id FROM clubs WHERE id = ?", [club], |r| r.get(0))?;
-        Ok(self.club_kind(division))
+        let (division, nation): (Option<i32>, Option<i32>) =
+            self.world.conn.query_row("SELECT division_id, nation_id FROM clubs WHERE id = ?", [club], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let own = division.filter(|&d| crate::regulation::get(d).is_some());
+        Ok(self.club_kind(own.or_else(|| self.comp_nations.iter().find(|&(_, &n)| Some(n) == nation).map(|(&c, _)| c))))
+    }
+
+    /// Saves de antes de a liga do clube ter regulamento (League One...): o que o treinador assinou
+    /// seguia o ano civil e acabava em 31/12, a meio da época. Passa para o 30/6 seguinte.
+    pub(super) fn fix_calendar_deals(&self) -> Result<usize> {
+        if self.sacked() || self.kind_of(self.club_id)? != SeasonKind::European {
+            return Ok(0);
+        }
+        let loans = self.world.conn.execute(
+            "UPDATE loans SET until = (substr(until, 1, 4) + 1) || '-06-30'
+             WHERE until LIKE '%-12-31' AND person_id IN (
+                 SELECT o.person_id FROM offers o JOIN people p ON p.id = o.person_id
+                 WHERE o.kind = 'loan' AND o.status = 'done' AND o.loan_months = 0 AND o.buyer = ?1 AND p.club_id = ?1)",
+            [self.club_id],
+        )?;
+        let contracts = self.world.conn.execute(
+            "UPDATE people SET contract_expires = (substr(contract_expires, 1, 4) + 1) || '-06-30'
+             WHERE club_id = ?1 AND is_player = 1 AND contract_expires LIKE '%-12-31' AND id NOT IN (SELECT person_id FROM loans)
+               AND id IN (SELECT person_id FROM offers WHERE kind = 'contract' AND status = 'done' AND buyer = ?1)",
+            [self.club_id],
+        )?;
+        Ok(loans + contracts)
     }
 
     pub(super) fn window_open_for(&self, club: i32) -> Result<bool> {
@@ -3980,5 +4005,81 @@ Palmeiras fez uma nova proposta."
         assert!(g.loan_refused(bench, &f, FLAMENGO, PALMEIRAS).unwrap().is_some_and(|w| w.contains("se recusa a jogar")));
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn european_deals_end_in_june() {
+        let Some(path) = crate::World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        const ARSENAL: i32 = 819;
+        let dir = crate::TempDir::new(format!("nextcm-emprestimos-europa-{}", std::process::id()));
+        let new = crate::NewGame {
+            save_name: "Empréstimos".into(),
+            first_name: "A".into(),
+            last_name: "B".into(),
+            birth_date: None,
+            nation_id: None,
+            club_id: ARSENAL,
+            leagues: Vec::new(),
+            start: Default::default(),
+            license: 0,
+            real_players: true,
+            masking: true,
+            experience: 0,
+            favourite_club: None,
+        };
+        let mut g = Game::create(&path, &dir, &new, 3).unwrap();
+        // Um clube inglês abaixo da League Two (sem regulamento) segue a época das ligas do país
+        let small: i32 = g
+            .world
+            .conn
+            .query_row(
+                "SELECT id FROM clubs WHERE division_id = 93 AND nation_id = (SELECT nation_id FROM clubs WHERE id = ?) LIMIT 1",
+                [ARSENAL],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(g.kind_of(small).unwrap(), SeasonKind::European);
+        assert_eq!(g.kind_of(PALMEIRAS).unwrap(), SeasonKind::Calendar);
+        let mut squad = g
+            .world
+            .conn
+            .prepare(
+                "SELECT id FROM people WHERE club_id = ? AND is_player = 1 AND id NOT IN (SELECT person_id FROM loans) ORDER BY id LIMIT 4",
+            )
+            .unwrap()
+            .query_map([ARSENAL], |r| r.get::<_, i32>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        let out = squad.remove(0);
+        let end = g.execute_loan(out, ARSENAL, small, &LoanTerms::default()).unwrap();
+        assert!(end.ends_with("-06-30"), "{end}");
+
+        // O save antigo: o empréstimo e o contrato assinados até 31/12 passam para junho; o
+        // contrato que já vinha do banco e o empréstimo por meses ficam como estão
+        let [lent, short, signed] = squad[..] else { panic!("elenco curto") };
+        let offer = |kind: &str, person: i32, months: i32| {
+            g.world
+                .conn
+                .execute(
+                    "INSERT INTO offers (kind, person_id, buyer, seller, fee, status, created, loan_months) VALUES (?, ?, ?, ?, 0, 'done', '2025-07-08', ?)",
+                    params![kind, person, ARSENAL, PALMEIRAS, months],
+                )
+                .unwrap();
+        };
+        offer("loan", lent, 0);
+        offer("loan", short, 5);
+        offer("contract", signed, 0);
+        for id in [lent, short] {
+            g.world.conn.execute("INSERT INTO loans (person_id, parent_id, until) VALUES (?, ?, '2025-12-31')", [id, PALMEIRAS]).unwrap();
+        }
+        g.world.conn.execute("UPDATE people SET contract_expires = '2027-12-31' WHERE id IN (?, ?)", [lent, signed]).unwrap();
+        assert_eq!(g.fix_calendar_deals().unwrap(), 2);
+        let until = |id: i32| g.loan_of(id).unwrap().unwrap().1;
+        assert_eq!((until(lent).as_str(), until(short).as_str()), ("2026-06-30", "2025-12-31"));
+        let contract =
+            |id: i32| g.world.conn.query_row("SELECT contract_expires FROM people WHERE id = ?", [id], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!((contract(signed).as_str(), contract(lent).as_str()), ("2028-06-30", "2027-12-31"));
+        assert_eq!(g.fix_calendar_deals().unwrap(), 0, "só uma vez");
     }
 }

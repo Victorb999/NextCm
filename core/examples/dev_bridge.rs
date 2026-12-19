@@ -64,7 +64,7 @@ fn call(session: &mut Session, cmd: &str, args: &Value) -> Result<Value, String>
         }
         "list_continents" => out(serde_json::to_value(world.list_continents().map_err(e)?)),
         "list_competitions" => out(serde_json::to_value(world.list_competitions().map_err(e)?)),
-        "get_competition" => out(serde_json::to_value(world.get_competition(id()?).map_err(e)?)),
+        "get_competition" => out(serde_json::to_value(session.get_competition(id()?).map_err(e)?)),
         "list_nations_full" => out(serde_json::to_value(world.list_nations_full().map_err(e)?)),
         "get_nation" => out(serde_json::to_value(world.get_nation(id()?).map_err(e)?)),
         "match_preview" => out(serde_json::to_value(session.match_preview(id()?).map_err(e)?)),

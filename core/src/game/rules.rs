@@ -44,6 +44,9 @@ impl Game {
         let mut format = Vec::new();
         let mut tables = false;
         for (i, st) in reg.stages.iter().enumerate() {
+            if reg.playoff_stage() == Some(i) && !self.playoff_fits(comp, year) {
+                continue;
+            }
             let clubs = {
                 let mut ids: Vec<i32> =
                     self.year_matches(comp, year).filter(|m| m.stage as usize == i).flat_map(|m| [m.home_id, m.away_id]).collect();
@@ -98,11 +101,15 @@ impl Game {
             out.push(section("Pontos", vec!["Vitória: 3 pontos. Empate: 1 ponto. Derrota: nenhum.".into()]));
             out.push(section(
                 "Critérios de desempate",
-                vec!["Pontos, depois vitórias, saldo de gols e gols marcados; por fim, o nome do clube.".into()],
+                vec![if reg.goal_difference_first {
+                    "Pontos, depois saldo de gols, gols marcados e vitórias; por fim, o nome do clube.".into()
+                } else {
+                    "Pontos, depois vitórias, saldo de gols e gols marcados; por fim, o nome do clube.".into()
+                }],
             ));
         }
 
-        if let Ok(profile) = self.world.get_competition(comp) {
+        if let Ok(profile) = self.get_competition(comp) {
             let lines: Vec<String> = profile
                 .zones
                 .iter()

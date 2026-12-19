@@ -143,6 +143,9 @@ export function LiveScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active])
 
+  // Lesão ou expulsão: as Táticas abrem quando o aviso some ou, sem avisos, logo
+  const stopFor = (side: 0 | 1) => (getSettings().matchFlash ? setHeld(side) : openWaiting(side))
+
   // O relato e o relógio: primeiro mostra as frases por dizer, uma de cada vez; com
   // tudo dito e o jogo a correr, joga o minuto seguinte
   useEffect(() => {
@@ -160,7 +163,7 @@ export function LiveScreen({
             setInjuryNote(
               `${p ? p.listName.split(', ').reverse().join(' ') : 'Um jogador'} está lesionado e não pode continuar. Faça a substituição.`,
             )
-            setHeld(l.side as 0 | 1)
+            stopFor(l.side as 0 | 1)
           }
           // Uma expulsão (de qualquer lado): o jogo pára nas Tácticas do treinador para reorganizar o time
           else if (l.kind === 'red' && l.last && l.side !== null && view.userSide !== null && !view.finished) {
@@ -172,7 +175,7 @@ export function LiveScreen({
                 ? `${name} foi expulso: o time está com um a menos. Reorganize as posições.`
                 : `${name} foi expulso: o ${team.club.shortName} está com um a menos. Aproveite para atacar.`,
             )
-            setHeld(view.userSide as 0 | 1)
+            stopFor(view.userSide as 0 | 1)
           }
           // Tácticas pedidas: abrem na primeira paragem depois do pedido
           else if (waiting && shown + 1 > waiting.from && isStoppage(l)) openWaiting(waiting.side)
@@ -231,7 +234,7 @@ export function LiveScreen({
     const l = lines[shown - 1]
     if (!l) return
     const f = flashOf(l)
-    if (f) setFlash({ ...f, side: l.side, at: shown })
+    if (f && settings.matchFlash) setFlash({ ...f, side: l.side, at: shown })
     if (isGoalLine(l)) sound.goal(l.side === 0)
     else if (l.kind === 'start') sound.whistleShort()
     else if (l.kind === 'half') sound.whistleShort()
@@ -421,7 +424,7 @@ export function LiveScreen({
             Palestra
           </MatchSideButton>
         )}
-        <div className="flex flex-col gap-1 rounded bg-cm-raised p-2">
+        <div className="flex flex-col gap-0.5 rounded bg-cm-raised p-2">
           <span className="mb-0.5 text-[11px] font-bold font-mono uppercase tracking-widest text-cm-dim">Velocidade Comentário</span>
           {MATCH_SPEEDS.map((s) => (
             <button
@@ -435,6 +438,17 @@ export function LiveScreen({
               {s.label}
             </button>
           ))}
+          <button
+            aria-pressed={settings.matchFlash}
+            title="Aviso grande em gol, expulsão e lesão"
+            disabled={locked}
+            onClick={() => saveSettings({ ...getSettings(), matchFlash: !settings.matchFlash })}
+            className={`h-6 rounded text-[12px] disabled:opacity-50 ${
+              settings.matchFlash ? 'bg-cm-mint font-bold text-cm-onmint' : 'bg-cm-deep text-cm-muted hover:text-white'
+            }`}
+          >
+            Avisos na Tela: {settings.matchFlash ? 'Sim' : 'Não'}
+          </button>
         </div>
       </aside>
 

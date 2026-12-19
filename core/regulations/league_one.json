@@ -3,6 +3,7 @@
   "order": 1,
   "season": "european",
   "managed": true,
+  "goal_difference_first": true,
   "stages": [
     {
       "kind": "league",
@@ -13,14 +14,42 @@
           9
         ]
       },
-      "dates": "w31-w35 w37-w40 w42-w45 w47-w51 w2-w11 w13-w22 m35 m39 m44 m49 m3 m6 m9 m16"
+      "dates": "w31-w35 w37-w40 w42-w45 w47-w52 w2-w11 w13-w18 m32 m35 m39 m44 m49 m1 m3 m6 m9 m12 m16"
+    },
+    {
+      "kind": "knockout",
+      "name": "Playoff",
+      "pairing": "bracket",
+      "entrants": {
+        "previous": {
+          "top": 6,
+          "skip": 2
+        }
+      },
+      "rounds": [
+        {
+          "name": "Semifinais do playoff",
+          "legs": 2,
+          "dates": "w19 m20"
+        },
+        {
+          "name": "Final do playoff",
+          "legs": 1,
+          "dates": "w21",
+          "neutral": true
+        }
+      ]
     }
   ],
   "promotion": {
     "to": 8,
     "stage": 0,
-    "top": 3,
-    "count": 3
+    "top": 2,
+    "count": 3,
+    "playoff": {
+      "stage": 1,
+      "round_winners": 1
+    }
   },
   "relegation": {
     "to": 10,

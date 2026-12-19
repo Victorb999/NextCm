@@ -1940,6 +1940,13 @@ impl Game {
         if game.draw_new_leagues()? {
             game.unsaved = true;
         }
+        // Saves de antes do playoff de acesso inglês
+        if game.make_room_for_playoffs()? {
+            game.unsaved = true;
+        }
+        if game.fix_calendar_deals()? > 0 {
+            game.unsaved = true;
+        }
         if redraw {
             let (mut fresh, mut next_id) = (Vec::new(), game.news.iter().map(|n| n.id).max().unwrap_or(0) + 1);
             let year = game.season();
@@ -3306,7 +3313,7 @@ impl Game {
         let label = regulation::season_label(competition_id, year);
         let champion = self.club(winner).short_name;
         let table = self.table(competition_id);
-        let single_stage = crate::regulation::get(competition_id).is_some_and(|r| r.stages.len() == 1);
+        let single_stage = crate::regulation::get(competition_id).is_some_and(|r| r.stages.len() == 1 || r.playoff_stage().is_some());
         let mut body = match (table.first(), single_stage) {
             (Some(first), true) => {
                 let mut b =

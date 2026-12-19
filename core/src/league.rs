@@ -180,7 +180,8 @@ pub fn round_robin(
 }
 
 /// Classificação dos jogos já disputados. Desempate como no Brasileirão: pontos,
-/// vitórias, saldo, golos marcados; depois o nome.
+/// vitórias, saldo, golos marcados; depois o nome. Nas ligas inglesas
+/// (`goal_difference_first`), o saldo e os golos marcados contam antes das vitórias.
 pub fn standings(matches: &[Match], clubs: &[ClubRef]) -> Vec<StandingRow> {
     standings_by(matches, clubs, |_, _| true)
 }
@@ -237,12 +238,15 @@ pub fn standings_by(matches: &[Match], clubs: &[ClubRef], keep: impl Fn(&Match, 
             }
         }
     }
+    let saldo = matches.first().and_then(|m| regulation::get(m.competition_id)).is_some_and(|r| r.goal_difference_first);
+    let wins = |r: &StandingRow| if saldo { 0 } else { r.won };
     rows.sort_by(|a, b| {
         b.points
             .cmp(&a.points)
-            .then(b.won.cmp(&a.won))
+            .then(wins(b).cmp(&wins(a)))
             .then((b.goals_for - b.goals_against).cmp(&(a.goals_for - a.goals_against)))
             .then(b.goals_for.cmp(&a.goals_for))
+            .then(b.won.cmp(&a.won))
             .then(a.club.short_name.cmp(&b.club.short_name))
     });
     for (i, r) in rows.iter_mut().enumerate() {
@@ -286,6 +290,39 @@ mod tests {
         // Turno único: 19 jornadas; datas a menos é um erro
         assert_eq!(round_robin(SERIE_A, &clubs, &dates, 1, 1, &mut ChaCha8Rng::seed_from_u64(3)).unwrap().len(), 190);
         assert!(round_robin(SERIE_A, &clubs, &dates[..10], 2, 1, &mut ChaCha8Rng::seed_from_u64(3)).is_err());
+    }
+
+    #[test]
+    fn english_leagues_count_goal_difference_before_wins() {
+        let club = |id: i32| ClubRef { id, name: format!("{id}"), short_name: format!("{id}"), fg: None, bg: None };
+        let clubs: Vec<ClubRef> = (1..=4).map(club).collect();
+        let order = |comp: i32| {
+            let game = |id, home_id, away_id, result| Match {
+                id,
+                competition_id: comp,
+                date: "2026-08-01".into(),
+                home_id,
+                away_id,
+                result: Some(result),
+                ..Default::default()
+            };
+            // O 1: uma vitória e duas derrotas (3 pontos, saldo -1); o 2: três empates (3 pontos, saldo 0)
+            let ms = [
+                game(1, 1, 3, (1, 0)),
+                game(2, 3, 1, (1, 0)),
+                game(3, 4, 1, (1, 0)),
+                game(4, 2, 3, (0, 0)),
+                game(5, 2, 4, (0, 0)),
+                game(6, 4, 2, (0, 0)),
+            ];
+            let t = standings(&ms, &clubs);
+            let place = |id: i32| t.iter().position(|r| r.club.id == id).unwrap();
+            place(1) < place(2)
+        };
+        assert!(order(SERIE_A), "no Brasil, primeiro as vitórias");
+        for comp in [7, 8, 9, 10] {
+            assert!(!order(comp), "na Inglaterra, primeiro o saldo");
+        }
     }
 
     #[test]

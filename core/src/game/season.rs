@@ -354,13 +354,15 @@ impl Game {
             let played = self.year_matches(div, year).next().is_some();
             // Quem sobe não desce por dívidas (um clube não pode ir para dois lados)
             let promoted = match &reg.promotion {
-                Some(mv) if played => self.pick(reg.competition, &mv.pick, 0, year)?,
+                Some(mv) if played => self.promoted(div, mv, year)?,
                 _ => Vec::new(),
             };
             for (mv, up) in [(&reg.relegation, false), (&reg.promotion, true)] {
                 let Some(mv) = mv else { continue };
                 let count = mv.count.unwrap_or(SWAP);
-                let clubs = if played {
+                let clubs = if played && up {
+                    promoted.clone()
+                } else if played {
                     self.pick(reg.competition, &mv.pick, 0, year)?
                 } else if let Some(c) = c_virtual.as_ref().filter(|_| div == SERIE_C) {
                     let ids = c.iter().map(|r| r.club.id);
@@ -1285,15 +1287,19 @@ mod tests {
         // Os 3 últimos da Premier League e os 3 sorteados da League One, antes do fim da época europeia
         let pl_bottom: Vec<i32> = g.stage_table(crate::PREMIER_LEAGUE, 2025, 0, None).iter().rev().take(3).map(|r| r.club.id).collect();
         until(&mut g, "2026-12-21");
-        let year: Vec<&crate::league::Match> = g.matches.iter().filter(|m| m.date.starts_with("2026")).collect();
+        // (a rodada inglesa do Natal, a 26/12, ainda está por jogar)
+        let year: Vec<&crate::league::Match> =
+            g.matches.iter().filter(|m| m.date.starts_with("2026") && m.date.as_str() < "2026-12-21").collect();
         assert!(year.len() > 2500, "{} jogos", year.len());
         assert!(year.iter().all(|m| m.result.is_some()), "todos jogados");
         // O Brasileirão e a Copa do Brasil param durante o Mundial (13/6 a 18/7)
         let paused = [SERIE_A, crate::league::SERIE_B, crate::league::SERIE_C, 68];
-        assert!(
-            !year.iter().any(|m| paused.contains(&m.competition_id) && m.date.as_str() >= "2026-06-11" && m.date.as_str() <= "2026-07-19"),
-            "jogo do Brasileirão durante o Mundial"
-        );
+        let during: Vec<_> = year
+            .iter()
+            .filter(|m| paused.contains(&m.competition_id) && m.date.as_str() >= "2026-06-11" && m.date.as_str() <= "2026-07-19")
+            .map(|m| (m.competition_id, m.round, m.date.as_str(), m.home_id, m.away_id))
+            .collect();
+        assert!(during.is_empty(), "jogo do Brasileirão durante o Mundial: {during:?}");
         // Ninguém joga duas vezes em menos de 3 dias
         let mut by_club: HashMap<i32, Vec<i32>> = HashMap::new();
         for m in &year {
@@ -1309,9 +1315,11 @@ mod tests {
         // Todas as competições acabaram, com campeão no historial: as do ano civil em 2026 e as
         // europeias na época de 2025/26 (o historial guarda o ano em que acaba, 2026)
         // (sem as de selecções, que seguem o ciclo de 4 anos)
-        let clubs: Vec<&Regulation> = regulation::all().iter().filter(|r| !r.is_national()).collect();
+        // (nem o Mundial de Clubes, que não se joga em 2026)
+        let season_of = |r: &Regulation| if r.season == SeasonKind::European { 2025 } else { 2026 };
+        let clubs: Vec<&Regulation> = regulation::all().iter().filter(|r| !r.is_national() && r.in_cycle(season_of(r))).collect();
         for r in &clubs {
-            let season = if r.season == SeasonKind::European { 2025 } else { 2026 };
+            let season = season_of(r);
             assert!(g.podium(r.competition, season).is_some(), "competição {} sem campeão", r.competition);
         }
         let ids: Vec<String> = clubs.iter().map(|r| r.competition.to_string()).collect();

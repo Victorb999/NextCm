@@ -4,7 +4,7 @@
 //! a época e a competição, então a mesma seed dá as mesmas competições.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
@@ -16,7 +16,7 @@ use crate::engine::{self, uniform};
 use crate::league::{self, Fixture, Match, StandingRow};
 use crate::person::ClubRef;
 use crate::regulation::{self, ContinentPick, GroupDraw, Pairing, Pick, Regulation, SeasonKind, SingleHome, StageKind};
-use crate::{Error, Result};
+use crate::{Error, Result, date};
 
 /// Uma tabela de uma fase: a classificação toda ou um grupo.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -594,7 +594,7 @@ impl Game {
     pub(super) fn pick(&self, comp: i32, p: &Pick, default_stage: usize, year: i32) -> Result<Vec<i32>> {
         let stage = p.stage.unwrap_or(default_stage);
         if let Some(n) = p.top {
-            return Ok(self.stage_table(comp, year, stage, None).iter().take(n).map(|r| r.club.id).collect());
+            return Ok(self.stage_table(comp, year, stage, None).iter().take(n).skip(p.skip).map(|r| r.club.id).collect());
         }
         if let Some(n) = p.bottom {
             return Ok(self.stage_table(comp, year, stage, None).iter().rev().take(n).map(|r| r.club.id).collect());
@@ -1061,6 +1061,7 @@ impl Game {
         for &comp in comps {
             let Some(reg) = regulation::get(comp) else { continue };
             let year = self.current_season(comp);
+            let playoff = reg.playoff_stage();
             let ms: Vec<&Match> = self.year_matches(comp, year).collect();
             if ms.is_empty() || ms.iter().any(|m| m.result.is_none()) {
                 continue;
@@ -1090,6 +1091,18 @@ impl Game {
                     continue;
                 }
             }
+            // O playoff de acesso vem depois do campeão: a liga acaba aqui
+            if playoff == Some(stage) {
+                self.playoff_news(reg, stage, year, fresh, next_id);
+                continue;
+            }
+            if playoff == Some(stage + 1) {
+                if self.playoff_fits(comp, year) {
+                    self.create_stage(reg, stage + 1, year, fresh, next_id)?;
+                }
+                finished.push(comp);
+                continue;
+            }
             if stage + 1 < reg.stages.len() {
                 self.create_stage(reg, stage + 1, year, fresh, next_id)?;
                 continue;
@@ -1097,6 +1110,150 @@ impl Game {
             finished.push(comp);
         }
         Ok(finished)
+    }
+
+    /// O playoff de acesso joga-se nesta época: a liga acaba antes da primeira data dele. Uma
+    /// temporada sorteada antes de haver playoff ia até junho: nessa sobem os do alto da tabela.
+    pub(super) fn playoff_fits(&self, comp: i32, year: i32) -> bool {
+        let Some((reg, st)) = regulation::get(comp).and_then(|r| Some((r, r.stages.get(r.playoff_stage()?)?))) else { return false };
+        let first = st.rounds.first().and_then(|r| regulation::dates_in(year, &r.dates, reg.season).into_iter().next());
+        let last = self.year_matches(comp, year).filter(|m| m.stage == 0).map(|m| &m.date).max();
+        first.is_some_and(|f| last.is_none_or(|l| *l < f))
+    }
+
+    /// Saves de antes do playoff de acesso: a liga ia até junho. As rodadas que ainda não
+    /// começaram passam para as datas novas (e, se não chegam, para outras quartas) e acabam antes
+    /// do playoff. Sem datas que cheguem fica tudo como estava. Devolve se mexeu em alguma liga.
+    pub(super) fn make_room_for_playoffs(&mut self) -> Result<bool> {
+        let (mut fresh, mut next_id) = (Vec::new(), self.news.iter().map(|n| n.id).max().unwrap_or(0) + 1);
+        let today = date::parse(&self.date).unwrap_or(0);
+        let mut moved_any = false;
+        for reg in regulation::all().iter().filter(|r| r.managed) {
+            let Some(st) = reg.playoff_stage().map(|s| &reg.stages[s]) else { continue };
+            let comp = reg.competition;
+            let year = self.current_season(comp);
+            if self.year_matches(comp, year).next().is_none() || self.playoff_fits(comp, year) {
+                continue;
+            }
+            let days =
+                |spec: &str| -> Vec<i32> { regulation::dates_in(year, spec, reg.season).iter().filter_map(|d| date::parse(d)).collect() };
+            let Some(&limit) = st.rounds.first().and_then(|r| days(&r.dates).first().copied()).as_ref() else { continue };
+            // As rodadas por começar; uma a meio (o resto é amanhã) fica onde está
+            let mut rounds: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+            for m in self.year_matches(comp, year).filter(|m| m.stage == 0) {
+                let day = date::parse(&m.date).unwrap_or(0);
+                rounds.entry(m.round).or_default().push(if m.result.is_some() { day.min(today) } else { day });
+            }
+            let pending: Vec<i32> = rounds.iter().filter(|(_, d)| d.iter().all(|&x| x > today)).map(|(&r, _)| r).collect();
+            let busy = rounds.iter().filter(|(r, _)| !pending.contains(r)).flat_map(|(_, d)| d).copied().max().unwrap_or(0).max(today);
+            let open = |d: &i32| *d > busy + 2 && *d + 1 < limit;
+            let mut dates: Vec<i32> = days(&reg.stages[0].dates).into_iter().filter(open).collect();
+            let national = self.national_days();
+            // Como no calendário real, a última semana não tem jogo a meio (salvo se não houver outra)
+            let calm = |d: &i32| *d + 10 < limit;
+            let mut spare: Vec<i32> = days("m2-m26")
+                .into_iter()
+                .filter(|d| open(d) && !dates.contains(d) && !(d - 1..=d + 1).any(|x| national.contains(&x)))
+                .collect();
+            let missing = pending.len().saturating_sub(dates.len());
+            if spare.iter().filter(|d| calm(d)).count() >= missing {
+                spare.retain(calm);
+            }
+            if pending.is_empty() || missing > spare.len() {
+                continue;
+            }
+            // As quartas a mais, espalhadas pelo que falta da época
+            dates.extend((0..missing).map(|i| spare[i * spare.len() / missing]));
+            dates.sort_unstable();
+            let new_day: HashMap<i32, i32> = pending.into_iter().zip(dates).collect();
+            let (mut moved, kept): (Vec<Match>, Vec<Match>) = std::mem::take(&mut self.matches).into_iter().partition(|m| {
+                m.competition_id == comp
+                    && m.stage == 0
+                    && m.result.is_none()
+                    && regulation::season_of(comp, &m.date) == year
+                    && new_day.contains_key(&m.round)
+            });
+            let mut sunday: HashMap<i32, usize> = HashMap::new();
+            for m in &mut moved {
+                let day = date::format(new_day[&m.round]);
+                // Como no sorteio: metade de um fim de semana joga ao domingo
+                let nth = sunday.entry(m.round).or_default();
+                *nth += 1;
+                let late = regulation::is_weekend(&day) && nth.is_multiple_of(2);
+                m.date = date::format(new_day[&m.round] + i32::from(late));
+            }
+            self.matches = kept;
+            let from = self.matches.len();
+            self.matches.extend(moved);
+            self.settle_clashes(from, &mut fresh, &mut next_id)?;
+            moved_any = true;
+            if self.year_matches(comp, year).any(|m| m.home_id == self.club_id || m.away_id == self.club_id) {
+                let body = format!(
+                    "As últimas rodadas {} foram adiantadas para dar lugar ao playoff de acesso, que começa em {}. Veja as datas novas no calendário.",
+                    self.of_competition(comp),
+                    cm_date(&date::format(limit))
+                );
+                self.push_news(&mut fresh, &mut next_id, "competition", "Calendário alterado".into(), body);
+            }
+        }
+        self.news.splice(0..0, fresh.into_iter().rev());
+        Ok(moved_any)
+    }
+
+    /// As faixas da classificação na época em curso (sem playoff, sobem todos pela tabela).
+    pub(super) fn zones(&self, comp: i32) -> Vec<regulation::Zone> {
+        let mut zones = regulation::zones(comp);
+        if let Some(up) = regulation::get(comp).filter(|r| r.playoff_stage().is_some()).and_then(|r| r.promotion.as_ref())
+            && !self.playoff_fits(comp, self.current_season(comp))
+        {
+            zones.retain(|z| z.kind != "playoff");
+            for z in zones.iter_mut().filter(|z| z.kind == "promotion") {
+                z.to = up.count.unwrap_or(z.to);
+            }
+        }
+        zones
+    }
+
+    pub fn get_competition(&self, id: i32) -> Result<crate::CompetitionProfile> {
+        self.world.competition_with(id, self.zones(id))
+    }
+
+    /// Quem sobe de uma liga acabada: os do alto da tabela e o vencedor do playoff (sem playoff
+    /// jogado, os seguintes da tabela).
+    pub(super) fn promoted(&self, comp: i32, mv: &regulation::Movement, year: i32) -> Result<Vec<i32>> {
+        let mut up = self.pick(comp, &mv.pick, 0, year)?;
+        if let Some(p) = &mv.playoff {
+            up.extend(self.pick(comp, p, 1, year)?);
+            let table = self.stage_table(comp, year, 0, None);
+            for r in &table {
+                if up.len() >= mv.count.unwrap_or(0) {
+                    break;
+                }
+                if !up.contains(&r.club.id) {
+                    up.push(r.club.id);
+                }
+            }
+        }
+        Ok(up)
+    }
+
+    /// A notícia de quem ganhou o playoff de acesso.
+    fn playoff_news(&self, reg: &Regulation, stage: usize, year: i32, fresh: &mut Vec<NewsItem>, next_id: &mut i32) {
+        let comp = reg.competition;
+        let games = self.tie_games(comp, year, stage, reg.stages[stage].rounds.len() as i32, 0);
+        let (Some(winner), Some(last), Some(up)) = (Self::tie_winner(&games), games.last(), &reg.promotion) else { return };
+        let loser = if last.home_id == winner { last.away_id } else { last.home_id };
+        let (winner, loser) = (self.club(winner).short_name, self.club(loser).short_name);
+        let title = format!("{winner} vence o playoff {}", self.of_competition(comp));
+        let body =
+            format!("O {winner} bateu o {loser} na final do playoff e vai jogar {} na próxima temporada.", self.the_competition(up.to));
+        self.push_news(fresh, next_id, "competition", title, body);
+    }
+
+    /// Os jogos que decidem o título: todos, menos os do playoff de acesso.
+    pub(super) fn title_matches(&self, comp: i32, year: i32) -> impl Iterator<Item = &Match> {
+        let playoff = regulation::get(comp).and_then(|r| r.playoff_stage());
+        self.year_matches(comp, year).filter(move |m| Some(m.stage as usize) != playoff)
     }
 
     /// A 2ª ronda de uma eliminatória com isentos (Liga dos Campeões): o isento k (1º, 2º...)
@@ -1127,7 +1284,7 @@ impl Game {
     /// Campeão, vice e 3º de uma competição acabada numa época.
     pub(super) fn podium(&self, comp: i32, year: i32) -> Option<(i32, Option<i32>, Option<i32>)> {
         let reg = regulation::get(comp)?;
-        let ms: Vec<&Match> = self.year_matches(comp, year).collect();
+        let ms: Vec<&Match> = self.title_matches(comp, year).collect();
         if ms.is_empty() || ms.iter().any(|m| m.result.is_none()) {
             return None;
         }
@@ -1189,7 +1346,7 @@ impl Game {
     /// O que aconteceu a um clube numa competição acabada ("caiu nos Quartos de final").
     pub(super) fn club_fate(&self, comp: i32, year: i32, club: i32) -> Option<String> {
         let reg = regulation::get(comp)?;
-        let mine: Vec<&Match> = self.year_matches(comp, year).filter(|m| m.home_id == club || m.away_id == club).collect();
+        let mine: Vec<&Match> = self.title_matches(comp, year).filter(|m| m.home_id == club || m.away_id == club).collect();
         let last = mine.iter().max_by_key(|m| (m.stage, m.round, m.leg))?;
         let st = reg.stages.get(last.stage as usize)?;
         let us = self.club(club).short_name;
@@ -1237,7 +1394,7 @@ impl Game {
                         rows: {
                             let mut rows = self.stage_table(comp, year, i, None);
                             // Uma liga de fase única: o que já está garantido (campeão, vagas, rebaixamento)
-                            if reg.stages.len() == 1 && st.kind == StageKind::League {
+                            if (reg.stages.len() == 1 || reg.playoff_stage().is_some()) && st.kind == StageKind::League {
                                 self.mark_clinched(comp, &mut rows);
                             }
                             rows
@@ -1325,5 +1482,130 @@ mod tests {
         assert_eq!(bracket_order(2), [1, 2]);
         assert_eq!(bracket_order(4), [1, 4, 2, 3]);
         assert_eq!(bracket_order(8), [1, 8, 4, 5, 2, 7, 3, 6]);
+    }
+
+    /// Joga o que falta de uma competição sem motor: o mandante ganha sempre por 1-0.
+    fn home_wins(g: &mut Game, comp: i32) {
+        let year = g.current_season(comp);
+        for m in g.matches.iter_mut() {
+            if m.competition_id == comp && regulation::season_of(comp, &m.date) == year && m.result.is_none() {
+                m.result = Some((1, 0));
+                // Uma eliminatória de duas mãos fica empatada: passa quem joga a volta em casa
+                m.pens = (m.leg == 2).then_some((4, 3));
+            }
+        }
+    }
+
+    #[test]
+    fn promotion_playoff() {
+        const LEAGUE_ONE: i32 = 9;
+        const LEAGUE_TWO: i32 = 10;
+        let Some(path) = crate::World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = crate::TempDir::new(format!("nextcm-playoff-{}", std::process::id()));
+        let new = crate::NewGame {
+            save_name: "Playoff".into(),
+            first_name: "Victor".into(),
+            last_name: "Araujo".into(),
+            birth_date: None,
+            nation_id: None,
+            club_id: 9783,
+            leagues: Vec::new(),
+            start: Default::default(),
+            license: 0,
+            real_players: true,
+            masking: true,
+            experience: 0,
+            favourite_club: None,
+        };
+        let mut g = Game::create(&path, &dir, &new, 3).unwrap();
+        let (mut fresh, mut next_id) = (Vec::new(), 1_000_000);
+        let up = |g: &Game, comp: i32| g.promoted(comp, regulation::get(comp).unwrap().promotion.as_ref().unwrap(), 2025).unwrap();
+        let kinds = |g: &Game, comp: i32| g.zones(comp).iter().map(|z| (z.kind, z.from, z.to)).collect::<Vec<_>>();
+        assert!(g.year_matches(LEAGUE_ONE, 2025).all(|m| m.date.as_str() < "2026-05-06"), "a liga acaba antes do playoff");
+        assert_eq!(kinds(&g, LEAGUE_ONE), [("promotion", 1, 2), ("playoff", 3, 6), ("relegation", 1, 4)]);
+
+        // A liga acaba: há campeão, e o 3º-6º e o 4º-5º jogam as semifinais, com a volta na casa do melhor
+        g.date = "2026-05-04".into();
+        home_wins(&mut g, LEAGUE_ONE);
+        assert_eq!(g.progress(&[LEAGUE_ONE], &mut fresh, &mut next_id).unwrap(), [LEAGUE_ONE]);
+        let table: Vec<i32> = g.stage_table(LEAGUE_ONE, 2025, 0, None).iter().map(|r| r.club.id).collect();
+        let seconds: Vec<(i32, i32)> =
+            g.year_matches(LEAGUE_ONE, 2025).filter(|m| m.stage == 1 && m.leg == 2).map(|m| (m.home_id, m.away_id)).collect();
+        assert_eq!(seconds, [(table[2], table[5]), (table[3], table[4])]);
+        assert_eq!(g.podium(LEAGUE_ONE, 2025).unwrap().0, table[0], "campeão antes do playoff");
+
+        // Semifinais e final: a liga não acaba outra vez, e sobe o vencedor com os dois primeiros
+        g.date = "2026-05-13".into();
+        home_wins(&mut g, LEAGUE_ONE);
+        assert!(g.progress(&[LEAGUE_ONE], &mut fresh, &mut next_id).unwrap().is_empty());
+        g.date = "2026-05-23".into();
+        home_wins(&mut g, LEAGUE_ONE);
+        assert!(g.progress(&[LEAGUE_ONE], &mut fresh, &mut next_id).unwrap().is_empty());
+        let last = g.year_matches(LEAGUE_ONE, 2025).max_by_key(|m| m.id).unwrap();
+        assert_eq!((last.round, last.neutral, last.home_id, last.away_id), (2, true, table[2], table[3]));
+        assert_eq!(up(&g, LEAGUE_ONE), table[..3]);
+        assert!(fresh.iter().any(|n| n.title.contains("vence o playoff")));
+        assert_eq!(g.podium(LEAGUE_ONE, 2025).unwrap().0, table[0]);
+
+        // Um save de antes do playoff, com a liga até junho: nessa temporada sobem os 4 primeiros
+        home_wins(&mut g, LEAGUE_TWO);
+        g.matches.iter_mut().rfind(|m| m.competition_id == LEAGUE_TWO).unwrap().date = "2026-06-05".into();
+        g.date = "2026-06-05".into();
+        assert_eq!(kinds(&g, LEAGUE_TWO), [("promotion", 1, 4), ("relegation", 1, 2)]);
+        assert_eq!(g.progress(&[LEAGUE_TWO], &mut fresh, &mut next_id).unwrap(), [LEAGUE_TWO]);
+        assert!(g.year_matches(LEAGUE_TWO, 2025).all(|m| m.stage == 0));
+        let table: Vec<i32> = g.stage_table(LEAGUE_TWO, 2025, 0, None).iter().map(|r| r.club.id).collect();
+        assert_eq!(up(&g, LEAGUE_TWO), table[..4]);
+
+        // Um save antigo com rodadas por jogar: passam para antes do playoff
+        const CHAMPIONSHIP: i32 = 8;
+        g.date = "2026-03-14".into();
+        let old = regulation::dates_in(2025, "w11 w13-w22 m16", SeasonKind::European);
+        for m in g.matches.iter_mut().filter(|m| m.competition_id == CHAMPIONSHIP && m.stage == 0) {
+            if m.round > 34 {
+                m.date = old[m.round as usize - 35].clone();
+            } else {
+                m.result = Some((1, 0));
+            }
+        }
+        assert!(!g.playoff_fits(CHAMPIONSHIP, 2025));
+        assert!(g.make_room_for_playoffs().unwrap());
+        assert!(g.playoff_fits(CHAMPIONSHIP, 2025));
+        assert_eq!(kinds(&g, CHAMPIONSHIP)[1..3], [("playoff", 3, 4), ("playoff", 5, 8)]);
+        let mut days: HashMap<i32, Vec<i32>> = HashMap::new();
+        for m in g.year_matches(CHAMPIONSHIP, 2025).filter(|m| m.result.is_none()) {
+            for c in [m.home_id, m.away_id] {
+                days.entry(c).or_default().push(date::parse(&m.date).unwrap());
+            }
+        }
+        for v in days.values_mut() {
+            v.sort_unstable();
+            assert_eq!(v.len(), 12);
+            assert!(v.windows(2).all(|w| w[1] - w[0] >= 2), "{v:?}");
+        }
+        assert!(!g.make_room_for_playoffs().unwrap(), "só mexe uma vez");
+
+        // O playoff da Championship: 5º-8º e 6º-7º num jogo só; o 3º e o 4º entram nas semifinais
+        let mut play = |g: &mut Game, day: &str| {
+            g.date = day.into();
+            home_wins(g, CHAMPIONSHIP);
+            g.progress(&[CHAMPIONSHIP], &mut fresh, &mut next_id).unwrap()
+        };
+        let ties = |g: &Game, round: i32| -> Vec<(i32, i32)> {
+            g.year_matches(CHAMPIONSHIP, 2025)
+                .filter(|m| m.stage == 1 && m.round == round && m.leg != 1)
+                .map(|m| (m.home_id, m.away_id))
+                .collect()
+        };
+        assert_eq!(play(&mut g, "2026-05-04"), [CHAMPIONSHIP]);
+        let table: Vec<i32> = g.stage_table(CHAMPIONSHIP, 2025, 0, None).iter().map(|r| r.club.id).collect();
+        assert_eq!(ties(&g, 1), [(table[4], table[7]), (table[5], table[6])]);
+        assert!(play(&mut g, "2026-05-06").is_empty());
+        assert_eq!(ties(&g, 2), [(table[2], table[5]), (table[3], table[4])]);
+        assert!(play(&mut g, "2026-05-13").is_empty());
+        assert_eq!(ties(&g, 3), [(table[2], table[3])]);
+        assert!(play(&mut g, "2026-05-23").is_empty());
+        assert_eq!(up(&g, CHAMPIONSHIP), table[..3]);
+        assert_eq!(g.podium(CHAMPIONSHIP, 2025).unwrap().0, table[0]);
     }
 }

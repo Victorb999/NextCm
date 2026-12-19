@@ -26,7 +26,7 @@ impl Game {
         if max.iter().zip(rows.iter()).all(|(m, r)| *m == r.points) {
             return;
         }
-        let zones = regulation::zones(comp);
+        let zones = self.zones(comp);
         for i in 0..total {
             // Quantos ainda podem chegar aos pontos dele, e quantos já estão garantidamente à frente
             let can_reach = (0..total).filter(|&j| j != i && max[j] >= rows[i].points).count();
@@ -75,7 +75,7 @@ impl Game {
                 as i32
         };
         let season_start = self.season_start(Some(self.club_id)).unwrap_or_default();
-        let zones = regulation::zones(comp);
+        let zones = self.zones(comp);
         let mut out: Vec<(String, String)> = Vec::new();
         for r in &rows {
             let Some(mark) = r.clinched.as_deref() else { continue };

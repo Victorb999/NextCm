@@ -587,6 +587,10 @@ impl Session {
         Ok(self.game.as_ref().map(|g| g.table(id)).unwrap_or_default())
     }
 
+    pub fn get_competition(&self, id: i32) -> Result<crate::CompetitionProfile> {
+        self.game.as_ref().map_or_else(|| self.world.get_competition(id), |g| g.get_competition(id))
+    }
+
     /// Fases de uma competição viva na época em curso (classificações, grupos, eliminatórias).
     pub fn competition_stages(&self, id: i32) -> Result<Vec<StageView>> {
         Ok(self.game.as_ref().map(|g| g.competition_stages(id)).unwrap_or_default())

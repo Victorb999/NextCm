@@ -48,7 +48,7 @@ impl Game {
     }
 
     /// Os dias de jogos de selecções (as datas FIFA): os clubes não jogam perto deles.
-    fn national_days(&self) -> HashSet<i32> {
+    pub(super) fn national_days(&self) -> HashSet<i32> {
         self.matches
             .iter()
             .filter(|m| regulation::season_kind(m.competition_id) == regulation::SeasonKind::International)
@@ -157,9 +157,14 @@ impl Game {
                 }
             }
         }
+        // Do primeiro jogo à final do Mundial, para quem pára nele
+        let pause = (regulation::world_cup_year(season) && regulation::get(m.competition_id).is_some_and(|r| r.stops_for_world_cup()))
+            .then(|| Some(date::parse(&format!("{season}-06-11"))?..=date::parse(&format!("{season}-07-19"))?))
+            .flatten();
         let free = |day: i32, gap: i32| {
             day >= lo
                 && day <= hi
+                && !pause.as_ref().is_some_and(|p| p.contains(&day))
                 && !(day - 3..=day + 1).any(|x| national.contains(&x))
                 && [m.home_id, m.away_id]
                     .iter()

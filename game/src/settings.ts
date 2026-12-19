@@ -52,6 +52,8 @@ export type Settings = {
   backgroundDim: number
   /** Velocidade do relato dos jogos. */
   matchSpeed: MatchSpeed
+  /** Aviso grande na tela em gol, expulsão e lesão. */
+  matchFlash: boolean
   /** Auto Gravação: grava sozinho ao passar a semana ou o mês. */
   autosave: AutoSave
   /** Animações curtas (cliques, diálogos, Tácticas, golo); desligadas, tudo instantâneo como no CM. */
@@ -76,6 +78,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backgroundImage: null,
   backgroundDim: 0.5,
   matchSpeed: 'normal',
+  matchFlash: true,
   autosave: 'off',
   animations: true,
   sound: true,

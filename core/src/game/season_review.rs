@@ -49,7 +49,7 @@ impl Game {
 
         // A liga
         let podium = self.podium(comp, year);
-        let last_stage = self.year_matches(comp, year).map(|m| m.stage).max().unwrap_or(0);
+        let last_stage = self.title_matches(comp, year).map(|m| m.stage).max().unwrap_or(0);
         let league_table =
             regulation::get(comp).and_then(|r| r.stages.get(last_stage as usize)).is_some_and(|s| s.kind == StageKind::League);
         let place = if podium.is_some_and(|p| p.0 == club) {

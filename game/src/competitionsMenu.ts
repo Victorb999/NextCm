@@ -15,6 +15,15 @@ const CONTINENT_MENUS: { id: number; label: string }[] = [
 
 const byReputation = (a: CompetitionListItem, b: CompetitionListItem) => b.reputation - a.reputation || a.name.localeCompare(b.name)
 
+/** As competições do mesmo país da competição `id` (sem país, as do mesmo continente e tipo), ela incluída. */
+export function sameNation(all: CompetitionListItem[], id: number) {
+  const own = all.find((c) => c.id === id)
+  if (!own) return []
+  return all
+    .filter((c) => c.nationId === own.nationId && (own.nationId !== null || (c.continentId === own.continentId && c.kind === own.kind)))
+    .sort(byReputation)
+}
+
 export function competitionsMenu(all: CompetitionListItem[], open: (id: number) => void, openAll: () => void): MenuNode[] {
   const leaf = (c: CompetitionListItem): MenuNode => ({ label: c.name, onSelect: () => open(c.id) })
   const list = (cs: CompetitionListItem[]) => [...cs].sort(byReputation).map(leaf)

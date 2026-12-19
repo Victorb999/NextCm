@@ -376,7 +376,7 @@ impl Game {
         let reg = regulation::get(competition);
         // Uma final (eliminatória no fim) tem vencedor e finalista vencido; uma liga, campeão
         let knockout = reg.is_some_and(|r| {
-            let last = self.year_matches(competition, year).map(|m| m.stage).max().unwrap_or(0) as usize;
+            let last = self.title_matches(competition, year).map(|m| m.stage).max().unwrap_or(0) as usize;
             r.stages.get(last).is_some_and(|s| s.kind == StageKind::Knockout)
         });
         let mut winners = vec![(winner, if knockout { "winner" } else { "champion" })];

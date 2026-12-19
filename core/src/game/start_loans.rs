@@ -69,7 +69,7 @@ mod tests {
     #[test]
     fn known_loans_start_at_the_loan_club() {
         let Some(path) = crate::World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
-        let dir = crate::TempDir::new(format!("nextcm-emprestimos-{}", std::process::id()));
+        let dir = crate::TempDir::new(format!("nextcm-emprestimos-inicio-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let new = crate::NewGame {
             save_name: "Empréstimos".into(),

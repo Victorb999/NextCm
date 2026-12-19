@@ -9,6 +9,7 @@ export const ZONE_COLOURS: Record<string, string> = {
   continental2: '#2f6fd6',
   continental3: '#16a3a3',
   promotion: '#1f9d3a',
+  playoff: '#2f6fd6',
   relegation: '#c02020',
 }
 

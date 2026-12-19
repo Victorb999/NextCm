@@ -3,6 +3,7 @@
   "order": 1,
   "season": "european",
   "managed": true,
+  "goal_difference_first": true,
   "stages": [
     {
       "kind": "league",
