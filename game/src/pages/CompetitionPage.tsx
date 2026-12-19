@@ -143,9 +143,11 @@ function Table({
   )
 }
 
+const CLINCH_LABELS: Record<string, string> = { champion: 'Campeão', relegation: 'Rebaixado', promotion: 'Acesso', playoff: 'Playoff' }
+
 /** O que o clube já garantiu antes do fim (o core faz as contas), na cor da faixa. */
 function ClinchTag({ kind }: { kind: string }) {
-  const label = kind === 'champion' ? 'Campeão' : kind === 'relegation' ? 'Rebaixado' : kind === 'promotion' ? 'Acesso' : 'Classificado'
+  const label = CLINCH_LABELS[kind] ?? 'Classificado'
   const colour = kind === 'champion' ? '#d4a017' : (ZONE_COLOURS[kind] ?? '#1f9d3a')
   return (
     <span

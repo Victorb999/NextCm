@@ -12,9 +12,18 @@ const WIN: i32 = 3;
 
 impl Game {
     /// Marca em `rows` (a classificação de pontos corridos de `comp`) o que cada clube já
-    /// garantiu: "champion", o tipo da faixa ("continental", "promotion"...) ou "relegation".
-    /// Empates nos pontos contam como possíveis (sem garantir nada pelos critérios de desempate).
+    /// garantiu: "champion", o tipo da faixa ("continental", "promotion", "playoff"...) ou
+    /// "relegation". Empates nos pontos contam como possíveis (sem garantir nada pelos critérios
+    /// de desempate). Com a liga acabada não marca nada: a tabela já diz tudo (as faixas pintadas).
     pub(super) fn mark_clinched(&self, comp: i32, rows: &mut [StandingRow]) {
+        let year = self.current_season(comp);
+        if self.year_matches(comp, year).any(|m| m.stage == 0 && m.result.is_none()) {
+            self.mark_places(comp, rows, false);
+        }
+    }
+
+    /// As marcas de [`Self::mark_clinched`]; com a liga acabada (`finished`) contam os lugares.
+    fn mark_places(&self, comp: i32, rows: &mut [StandingRow], finished: bool) {
         let year = self.current_season(comp);
         let left = |club: i32| -> i32 {
             self.year_matches(comp, year).filter(|m| m.stage == 0 && m.result.is_none() && (m.home_id == club || m.away_id == club)).count()
@@ -22,23 +31,25 @@ impl Game {
         };
         let max: Vec<i32> = rows.iter().map(|r| r.points + WIN * left(r.club.id)).collect();
         let total = rows.len();
-        // Ainda há jogos? Com a liga acabada a tabela já diz tudo (as faixas pintadas)
-        if max.iter().zip(rows.iter()).all(|(m, r)| *m == r.points) {
-            return;
-        }
         let zones = self.zones(comp);
         for i in 0..total {
             // Quantos ainda podem chegar aos pontos dele, e quantos já estão garantidamente à frente
-            let can_reach = (0..total).filter(|&j| j != i && max[j] >= rows[i].points).count();
-            let surely_ahead = (0..total).filter(|&j| j != i && rows[j].points > max[i]).count();
+            let can_reach = if finished { i } else { (0..total).filter(|&j| j != i && max[j] >= rows[i].points).count() };
+            let surely_ahead = if finished { i } else { (0..total).filter(|&j| j != i && rows[j].points > max[i]).count() };
             let top = |n: usize| can_reach < n;
             let mut mark = None;
             if top(1) {
                 mark = Some("champion".to_string());
             } else {
-                // A melhor faixa de cima garantida (as faixas vêm pela ordem das vagas)
+                // A melhor faixa de cima garantida (as faixas vêm pela ordem das vagas); uma que não
+                // começa no 1º (o playoff) só conta encostada às de cima: pior do que ela não fica
                 let mut best: Option<&regulation::Zone> = None;
-                for z in zones.iter().filter(|z| !z.from_bottom && z.from == 1) {
+                let mut reach = 0;
+                for z in zones.iter().filter(|z| !z.from_bottom && z.kind != "relegation") {
+                    if z.from > reach + 1 {
+                        continue;
+                    }
+                    reach = reach.max(z.to);
                     if top(z.to) && best.is_none_or(|b| z.to < b.to) {
                         best = Some(z);
                     }
@@ -67,9 +78,15 @@ impl Game {
         if rows.is_empty() {
             return;
         }
-        self.mark_clinched(comp, &mut rows);
         let name = self.competition_name(comp).to_string();
         let year = self.current_season(comp);
+        // Decidido na última rodada: só no dia em que a liga acaba (o campeão tem a sua notícia)
+        let last_day = self.year_matches(comp, year).filter(|m| m.stage == 0).map(|m| &m.date).max();
+        let single = regulation::get(comp).is_some_and(|r| r.stages.len() == 1 || r.playoff_stage().is_some());
+        let finished = single && last_day == Some(&self.date) && self.year_matches(comp, year).all(|m| m.stage != 0 || m.result.is_some());
+        if finished {
+            self.mark_places(comp, &mut rows, true);
+        }
         let rounds_left = |club: i32| -> i32 {
             self.year_matches(comp, year).filter(|m| m.stage == 0 && m.result.is_none() && (m.home_id == club || m.away_id == club)).count()
                 as i32
@@ -82,9 +99,13 @@ impl Game {
             let mine = r.club.id == self.club_id;
             let club = &r.club.short_name;
             let left = rounds_left(r.club.id);
-            let early =
-                if left == 1 { "com uma rodada de antecedência".to_string() } else { format!("com {left} rodadas de antecedência") };
+            let early = match left {
+                0 => "na última rodada".to_string(),
+                1 => "com uma rodada de antecedência".to_string(),
+                _ => format!("com {left} rodadas de antecedência"),
+            };
             match (mark, mine) {
+                ("champion", _) if finished => {}
                 ("champion", true) => out.push((
                     format!("{club} é campeão da {name}!"),
                     format!("O {club} conquistou a {name} {early}, com {} pontos. A festa toma conta da cidade.", r.points),
@@ -102,6 +123,10 @@ impl Game {
                         zones.iter().find(|z| z.kind == kind).and_then(|z| z.competition).map(|c| self.competition_name(c).to_string());
                     let (title, body) = match (kind, label) {
                         ("promotion", _) => (format!("{club} garante o acesso"), format!("O {club} garantiu o acesso {early}.")),
+                        ("playoff", _) => (
+                            format!("{club} garante vaga no playoff de acesso"),
+                            format!("O {club} garantiu {early} pelo menos um lugar no playoff de acesso {}.", self.of_competition(comp)),
+                        ),
                         (_, Some(l)) => (
                             format!("{club} garante vaga na {l}"),
                             format!("O {club} não sai mais da zona de classificação para a {l} ({early})."),
@@ -186,6 +211,66 @@ mod tests {
         g.clinch_news(&mut again, &mut id);
         assert!(again.iter().all(|n| !n.title.starts_with("Palmeiras é campeão")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// O playoff de acesso e o acesso direto: a marca na tabela e a mensagem, antes do fim e na
+    /// última rodada.
+    #[test]
+    fn promotion_and_playoff_places_are_announced() {
+        const LEAGUE_ONE: i32 = 9;
+        const STOCKPORT: i32 = 9783;
+        let Some(path) = crate::World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = crate::TempDir::new(format!("nextcm-vaga-{}", std::process::id()));
+        let new = crate::NewGame {
+            save_name: "Vaga".into(),
+            first_name: "Victor".into(),
+            last_name: "Araujo".into(),
+            birth_date: None,
+            nation_id: None,
+            club_id: STOCKPORT,
+            leagues: Vec::new(),
+            start: Default::default(),
+            license: 0,
+            real_players: true,
+            masking: true,
+            experience: 0,
+            favourite_club: None,
+        };
+        let mut g = Game::create(&path, &dir, &new, 3).unwrap();
+        let year = g.current_season(LEAGUE_ONE);
+        let last = g.year_matches(LEAGUE_ONE, year).map(|m| m.round).max().unwrap();
+        g.date = g.year_matches(LEAGUE_ONE, year).map(|m| m.date.clone()).max().unwrap();
+        let ids: Vec<i32> = g.year_matches(LEAGUE_ONE, year).map(|m| m.id).collect();
+        let rivals: Vec<i32> = g.table(LEAGUE_ONE).iter().map(|r| r.club.id).filter(|&c| c != STOCKPORT).take(7).collect();
+        // Com `above` rivais mais fortes (cada um ganha aos de baixo; o resto empata) e as últimas
+        // `pending` rodadas por jogar: a marca do Stockport e os títulos das mensagens
+        let mut run = |above: usize, pending: i32| {
+            let force = |c: i32| match rivals[..above].iter().position(|&r| r == c) {
+                Some(i) => 10 + i,
+                None => usize::from(c == STOCKPORT),
+            };
+            for m in g.matches.iter_mut().filter(|m| ids.contains(&m.id)) {
+                m.result = (m.round <= last - pending).then(|| match force(m.home_id).cmp(&force(m.away_id)) {
+                    std::cmp::Ordering::Greater => (1, 0),
+                    std::cmp::Ordering::Less => (0, 1),
+                    std::cmp::Ordering::Equal => (1, 1),
+                });
+            }
+            let mark = g.table(LEAGUE_ONE).into_iter().find(|r| r.club.id == STOCKPORT).unwrap().clinched;
+            let mut fresh = Vec::new();
+            g.clinch_news(&mut fresh, &mut 1);
+            (mark, fresh.into_iter().map(|n| n.title).filter(|t| t.starts_with("Stockport")).collect::<Vec<_>>())
+        };
+        let playoff = vec!["Stockport garante vaga no playoff de acesso".to_string()];
+        let up = vec!["Stockport garante o acesso".to_string()];
+        assert_eq!(run(3, 3), (Some("playoff".into()), playoff.clone()));
+        // A 3 pontos do 1º e o 3º longe: já não sai dos dois primeiros
+        assert_eq!(run(1, 3), (Some("promotion".into()), up.clone()));
+        // Na última rodada a tabela já não leva marca, mas a mensagem sai
+        assert_eq!(run(1, 0), (None, up));
+        assert_eq!(run(5, 0), (None, playoff));
+        assert_eq!(run(6, 0), (None, Vec::new()), "o 7º não vai a lado nenhum");
+        assert_eq!(run(0, 0), (None, Vec::new()), "o campeão tem a sua notícia");
     }
 }
 
