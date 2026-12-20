@@ -37,6 +37,7 @@ mod cup_tied;
 pub(crate) mod deals;
 mod discipline;
 mod fair_play;
+mod fans;
 mod finances;
 mod friendlies;
 mod game_details;
@@ -119,6 +120,7 @@ pub use contract_extras::ContractExtras;
 pub(crate) use contract_extras::extras_of;
 pub use deals::{ContractReply, ContractTerms, ExchangeCandidate, OfferAction, OfferView, RoleOption, SquadRoleView, TransferView};
 pub use discipline::DisciplineOptions;
+pub use fans::FanTopic;
 pub use friendlies::{FriendlyClub, FriendlyDay, FriendlyGame, FriendlyInvite, TourNation};
 pub use game_details::GameDetails;
 pub use holiday::{HolidayGame, HolidayPlan, HolidaySales, HolidayView};
@@ -220,7 +222,8 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 88: os jogos seguidos fora de posição (`player_state.outpos`), insatisfação.
 /// 89: o índice dos jogos de cada clube (`player_matches_club`).
 /// 90: o tempo de jogo (`game.play_seconds`), nas Informações do Jogo (5.0, item 4).
-pub const SAVE_VERSION: i32 = 90;
+/// 91: o que a torcida achou das chegadas e saídas (`fan_moves`), 5.0 item 9.
+pub const SAVE_VERSION: i32 = 91;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -1007,6 +1010,7 @@ impl Game {
             tx.execute_batch(squad_moods::OUTPOS_SCHEMA)?;
             tx.execute_batch(PLAYER_MATCHES_CLUB_SCHEMA)?;
             tx.execute_batch(PLAY_TIME_SCHEMA)?;
+            tx.execute_batch(fans::FANS_SCHEMA)?;
             tx.execute_batch(internationals::U21_SCHEMA)?;
             // O saldo do 1.º dia: o do banco escalado, até uma parte das receitas
             let banks: Vec<(i32, i64, i32, Option<i32>)> = tx
@@ -1739,6 +1743,12 @@ impl Game {
             world.conn.execute_batch(PLAY_TIME_SCHEMA)?;
             world.conn.execute("UPDATE game SET version = 90", [])?;
             version = 90;
+        }
+        // Save 91: o que a torcida achou das chegadas e saídas
+        if version == 90 {
+            world.conn.execute_batch(fans::FANS_SCHEMA)?;
+            world.conn.execute("UPDATE game SET version = 91", [])?;
+            version = 91;
         }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(

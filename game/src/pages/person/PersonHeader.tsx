@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from '../../api'
 import type { PersonProfile } from '../../bindings/PersonProfile'
+import type { TransferView } from '../../bindings/TransferView'
 import CascadeMenu, { type MenuNode } from '../../components/CascadeMenu'
 import NationFlag from '../../components/NationFlag'
 import { Link } from '../../components/Screen'
@@ -12,7 +13,18 @@ const DEFAULT_COLOURS = { fg: '#ffffff', bg: '#3a3a3a' }
 
 /** Cabeçalho do perfil: número e clube, nome, a linha dos dados, a faixa da posição e as abas,
  * tudo num painel; Acção no canto. */
-export default function PersonHeader({ p, action, tabs }: { p: PersonProfile | null; action: ReactNode; tabs: ReactNode }) {
+export default function PersonHeader({
+  p,
+  loan,
+  action,
+  tabs,
+}: {
+  p: PersonProfile | null
+  /** A situação de mercado, para a tag do empréstimo. */
+  loan: TransferView | null
+  action: ReactNode
+  tabs: ReactNode
+}) {
   const nav = useNav()
   const club = p?.club
   const colours = club?.fg && club?.bg ? { fg: club.fg, bg: club.bg } : DEFAULT_COLOURS
@@ -79,6 +91,12 @@ export default function PersonHeader({ p, action, tabs }: { p: PersonProfile | n
                 ) : (
                   'Sem clube'
                 )}
+              </span>
+            )}
+            {loan?.loanFrom && (
+              <span className="shrink-0 rounded bg-cm-orange px-2 py-0.5 font-mono text-[13px] font-bold uppercase tracking-wider text-black">
+                Emprestado pelo <Link onClick={() => nav.go({ kind: 'club', id: loan.loanFrom!.id })}>{loan.loanFrom.shortName}</Link>
+                {loan.loanUntil && ` até ${cmDate(loan.loanUntil)}`}
               </span>
             )}
             {p?.ghost && (

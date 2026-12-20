@@ -46,9 +46,9 @@ pub(super) const SHIFT_SCHEMA: &str = "ALTER TABLE board ADD COLUMN wage_shift I
 /// Save 85: a folha a mais dada no editor de jogos salvos (por semana): fica em todas as revisões
 /// da direção e não sai dos fundos.
 pub(super) const WAGE_EXTRA_SCHEMA: &str = "ALTER TABLE board ADD COLUMN wage_extra INTEGER NOT NULL DEFAULT 0;";
-/// Vender um dos jogadores que a direção considera valiosos: confiança e adeptos que se perdem.
+/// Vender um dos jogadores que a direção considera valiosos: a confiança que se perde (o lado da
+/// torcida está em `fans`).
 const IDOL_CONFIDENCE: i32 = 5;
-const IDOL_FANS: i32 = 8;
 
 /// A tela "Confiança da Direcção": os parágrafos do CM.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -60,6 +60,8 @@ pub struct BoardConfidence {
     pub lines: Vec<BoardLine>,
     /// Satisfação dos adeptos (0–100).
     pub fans: i32,
+    /// As abas da torcida, o Resumo primeiro.
+    pub supporters: Vec<super::fans::FanTopic>,
     /// "lutar pelo título" e a divisão, o orçamento de transferências e a folha salarial.
     pub goal: String,
     pub division: Option<String>,
@@ -429,7 +431,8 @@ impl Game {
             [self.club_id],
             |r| r.get(0),
         )?;
-        Ok(BoardConfidence { club, lines, fans, goal: goal.into(), division, transfer_budget, wage_bill, wage_budget })
+        let supporters = self.fan_topics(fans, money_level)?;
+        Ok(BoardConfidence { club, lines, fans, supporters, goal: goal.into(), division, transfer_budget, wage_bill, wage_budget })
     }
 
     /// Os dois jogadores que a direção considera mais valiosos: os de maior valor de mercado.
@@ -437,16 +440,18 @@ impl Game {
         Ok(self.most_valuable(self.club_id)?.into_iter().take(2).collect())
     }
 
-    /// Antes de vender um jogador: se for dos valiosos, a direção e os adeptos não gostam.
+    /// Antes de vender um jogador: se for dos valiosos, a direção e os adeptos não gostam; os
+    /// adeptos também não gostam de perder um ídolo nem de vender a um rival (`fans_on_sale`).
     /// Devolve a frase para a mensagem da venda.
-    pub(super) fn idol_sold(&mut self, person: i32) -> Result<Option<String>> {
-        if !self.valuable_players()?.contains(&person) {
+    pub(super) fn idol_sold(&mut self, person: i32, buyer: Option<i32>) -> Result<Option<String>> {
+        let valuable = self.valuable_players()?.contains(&person);
+        if !self.fans_on_sale(person, valuable, buyer)? {
             return Ok(None);
         }
-        self.world.conn.execute(
-            "UPDATE board SET confidence = MAX(1, confidence - ?), fans = MAX(0, fans - ?) WHERE id = 1",
-            params![IDOL_CONFIDENCE, IDOL_FANS],
-        )?;
+        if !valuable {
+            return Ok(Some("Os torcedores não gostaram da venda.".into()));
+        }
+        self.world.conn.execute("UPDATE board SET confidence = MAX(1, confidence - ?) WHERE id = 1", [IDOL_CONFIDENCE])?;
         Ok(Some("A diretoria e os torcedores não gostaram de ver sair um dos jogadores mais valiosos do elenco.".into()))
     }
 
@@ -569,7 +574,7 @@ impl Game {
     }
 
     /// O dia da direção: orçamentos ao abrir cada janela; no dia 1 de cada mês, a posição na
-    /// liga contra a esperada (−6 a +4) e as finanças (saldo negativo −2, dívida grande −4).
+    /// liga contra a esperada (−6 a +4), a torcida (±1) e as finanças (saldo negativo −2, dívida grande −4).
     pub(super) fn board_day(&mut self, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
         if self.sacked() {
             return Ok(());
@@ -590,7 +595,7 @@ impl Game {
             return Ok(());
         }
         self.sync_funds()?;
-        let mut delta = 0;
+        let mut delta = self.fans_month()?;
         let division: Option<i32> =
             self.world.conn.query_row("SELECT division_id FROM clubs WHERE id = ?", [self.club_id], |r| r.get(0))?;
         if let Some(div) = division {
@@ -786,9 +791,9 @@ mod tests {
         assert!(view.lines[..3].iter().all(|l| l.level.is_some_and(|v| (0..=100).contains(&v))));
         let idol = g.valuable_players().unwrap()[0];
         let before = g.board_view().unwrap().confidence;
-        assert!(g.idol_sold(idol).unwrap().is_some());
+        assert!(g.idol_sold(idol, None).unwrap().is_some());
         assert_eq!(g.board_view().unwrap().confidence, before - IDOL_CONFIDENCE);
-        assert_eq!(g.board_confidence().unwrap().fans, 60 - IDOL_FANS);
+        assert_eq!(g.board_confidence().unwrap().fans, 60 - crate::game::fans::IDOL_SOLD);
         let modest: i32 = g
             .world
             .conn
@@ -796,7 +801,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert!(g.idol_sold(modest).unwrap().is_none());
+        assert!(g.idol_sold(modest, None).unwrap().is_none());
 
         // Avisos, ultimato e despedimento
         let (mut fresh, mut next_id) = (Vec::new(), 1000);

@@ -134,6 +134,32 @@ impl Game {
         self.check_budget(fee + bonus)
     }
 
+    /// Porque o jogador recusa, por princípio, trocar o clube `from` (`None`: livre ou
+    /// pré-contrato) pelo do treinador, com a proposta de salário `wage`.
+    pub(super) fn move_refusal(&self, person: i32, f: &Facts, from: Option<i32>, wage: i64) -> Result<Option<String>> {
+        let name = self.person_name(person)?;
+        // As Preferências do CM: nunca vai para um clube que detesta; para um favorito vai mesmo
+        // descendo ou saindo da Europa
+        match self.world.club_preference(person, self.club_id)? {
+            Some(false) => return Ok(Some(format!("{name} não quer jogar no {}.", self.club(self.club_id).name))),
+            Some(true) => return Ok(None),
+            None => {}
+        }
+        let Some(club) = from else { return Ok(None) };
+        let mut m = self.player_move(person, f.ca, f.age, f.ambition, club, self.club_id)?;
+        // Uma proposta muito boa (o dobro do salário) também faz a estrela descer
+        m.free |= f.wage > 0 && wage >= 2 * f.wage;
+        Ok(if personality::move_steps_down(&m) {
+            Some(format!("{name} não tem interesse em ir para um clube menor."))
+        } else if self.stays_in_europe(person, f, club)? {
+            Some(format!("{name} não quer deixar o futebol europeu."))
+        } else if self.are_rivals(club, self.club_id)? && !self.joins_rival(person, f)? {
+            Some(format!("{name} não quer se transferir para um rival do {}.", self.club(club).short_name))
+        } else {
+            None
+        })
+    }
+
     /// Proposta de contrato: função, salário semanal, prémio de assinatura e anos. Os limites
     /// da direção e as recusas de princípio (descer de clube, sair da Europa) são já; a
     /// resposta do jogador chega amanhã.
@@ -171,36 +197,11 @@ impl Game {
         let deal = if let Party::Transfer(o) | Party::Free(Some(o)) = &party { Some(o) } else { None };
         // Não desce para um clube muito menor (quanto mais ambicioso, menos aceita descer)
         let refuse = |text: String| ContractReply { accepted: false, over: true, pending: false, wage: 0, bonus: 0, years, text };
-        // As Preferências do CM: nunca vai para um clube que detesta; para um favorito vai mesmo
-        // descendo ou saindo da Europa
-        let preference = self.world.club_preference(person, self.club_id)?;
-        let favourite = preference == Some(true);
-        let why = if preference == Some(false) && !matches!(party, Party::Renewal) {
-            let club = self.club(self.club_id).name;
-            Some(format!("{name} não quer jogar no {club}."))
-        } else if let (Party::Transfer(_), Some(club)) = (&party, f.club)
-            && !favourite
-            && personality::move_steps_down(&{
-                let mut m = self.player_move(person, f.ca, f.age, f.ambition, club, self.club_id)?;
-                // Uma proposta muito boa (o dobro do salário) também faz a estrela descer
-                m.free |= f.wage > 0 && wage >= 2 * f.wage;
-                m
-            })
-        {
-            Some(format!("{name} não tem interesse em ir para um clube menor."))
-        } else if let (Party::Transfer(_), Some(club)) = (&party, f.club)
-            && !favourite
-            && self.stays_in_europe(person, &f, club)?
-        {
-            Some(format!("{name} não quer deixar o futebol europeu."))
-        } else if let (Party::Transfer(_), Some(club)) = (&party, f.club)
-            && !favourite
-            && self.are_rivals(club, self.club_id)?
-            && !self.joins_rival(person, &f)?
-        {
-            Some(format!("{name} não quer se transferir para um rival do {}.", self.club(club).short_name))
-        } else {
-            None
+        let why = match &party {
+            Party::Renewal => None,
+            // Emprestado ao treinador: compara com o clube dono, não com aquele onde já joga
+            Party::Transfer(_) => self.move_refusal(person, &f, self.loaned_in_from(person, &f)?.or(f.club), wage)?,
+            _ => self.move_refusal(person, &f, None, wage)?,
         };
         // A recusa desfaz o negócio com o clube dele: fica uma notícia com o motivo
         if let Some(text) = why {
@@ -657,6 +658,11 @@ impl Game {
                         && let Some(xf) = self.facts(x)?.filter(|xf| xf.club == Some(self.club_id))
                     {
                         let years = super::market::contract_years(xf.age, &mut self.deal_rng(x, 0x7E0C));
+                        if let Some(upset) = self.idol_sold(x, Some(seller))? {
+                            let left = self.person_name(x)?;
+                            let body = format!("{left} foi para o {} na troca. {upset}", self.club(seller).short_name);
+                            self.post_news(format!("{left} sai na troca"), body, None);
+                        }
                         self.execute_move(x, Some(self.club_id), Some(seller), 0, xf.wage, years, "transfer", kind)?;
                     }
                 }
@@ -725,7 +731,9 @@ impl Game {
             );
             self.post_news_as("press", format!("{club}: novo recorde do clube"), body);
         }
-        if fee > 0 && fee as f64 >= BIG_SIGNING * self.club_base(self.club_id)? {
+        let big = fee > 0 && fee as f64 >= BIG_SIGNING * self.club_base(self.club_id)?;
+        self.fans_on_signing(person, if big { BIG_SIGNING_FANS } else { 0 })?;
+        if big {
             let manager: String = self.world.conn.query_row(
                 "SELECT COALESCE(second_name, display_name) FROM people WHERE id = ?",
                 [self.manager_id],
@@ -735,7 +743,6 @@ impl Game {
                 "Os torcedores do {club} se reuniram em frente ao estádio depois que o treinador {manager} confirmou a contratação de {name}.\n\nUm representante da torcida destacou a importância de contratações de peso, vistas como um sinal da ambição do clube."
             );
             self.post_news_as("press", format!("Torcedores festejam contratação de {name}"), body);
-            self.change_fans(BIG_SIGNING_FANS)?;
         }
         Ok(())
     }
@@ -780,6 +787,7 @@ impl Game {
             }
             self.set_status(o.id, "done", None)?;
             self.world.conn.execute("DELETE FROM contract_talks WHERE person_id = ?", [o.person])?;
+            self.fans_on_signing(o.person, 0)?;
             let name = self.person_name(o.person)?;
             let body = format!("{name} chegou ao clube: o pré-contrato assinado entrou em vigor.");
             self.offer_news(fresh, next_id, format!("{name} chega ao clube"), body, o.id);

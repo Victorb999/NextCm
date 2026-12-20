@@ -181,6 +181,7 @@ mod tests {
     use super::*;
 
     const PALMEIRAS: i32 = 7568;
+    const BAHIA: i32 = 1193;
 
     #[test]
     fn staff_write_reports_on_the_squad() {
@@ -237,6 +238,37 @@ mod tests {
         assert!(titles.contains(&"Treino") && !titles.contains(&"Transferência"), "{titles:?}");
         g.staff_report(star, "fitness", &ids).unwrap();
         assert_eq!(g.staff_reports_on(star).unwrap().len(), coaches.len(), "substitui o anterior");
+        // Emprestado ao clube: avalia a contratação em definitivo, com o preço do clube dono
+        g.world
+            .conn
+            .execute("INSERT INTO loans (person_id, parent_id, until, option_fee) VALUES (?, ?, '2027-06-30', 5000000)", [star, BAHIA])
+            .unwrap();
+        g.staff_report(star, "fitness", &ids[..1]).unwrap();
+        let loaned = g.staff_reports_on(star).unwrap().into_iter().find(|c| c.scout.starts_with(&coaches[0].name)).unwrap();
+        let lines = |t: &str| loaned.sections.iter().find(|s| s.title == t).expect(t).lines.join(" ");
+        let deal = lines("Transferência");
+        assert!(deal.contains("em definitivo") && deal.contains("vale cerca de") && deal.contains("opção de compra por €5M"), "{deal}");
+        assert!(lines("Recomendação").contains("em definitivo") && !lines("Treino").is_empty());
+        // Com um clube dono muito maior, ele não fica: no relatório e no contrato
+        assert!(deal.contains("aceitaria ficar"), "{deal}");
+        g.world.conn.execute("UPDATE clubs SET reputation = 1 WHERE id = ?", [PALMEIRAS]).unwrap();
+        g.world.conn.execute("UPDATE clubs SET reputation = 10000 WHERE id = ?", [BAHIA]).unwrap();
+        g.world.conn.execute("UPDATE people SET ambition = 20 WHERE id = ?", [star]).unwrap();
+        g.staff_report(star, "fitness", &ids[..1]).unwrap();
+        let loaned = g.staff_reports_on(star).unwrap().into_iter().find(|c| c.scout.starts_with(&coaches[0].name)).unwrap();
+        let deal = loaned.sections.iter().find(|s| s.title == "Transferência").unwrap();
+        assert_eq!(deal.value.as_deref(), Some("Não ficaria"), "{deal:?}");
+        g.world
+            .conn
+            .execute(
+                "INSERT INTO offers (kind, person_id, buyer, seller, fee, status, answer_on, created)
+                 SELECT 'transfer', ?1, ?2, parent_id, 0, 'agreed', '2099-01-01', ?3 FROM loans WHERE person_id = ?1",
+                params![star, PALMEIRAS, g.date],
+            )
+            .unwrap();
+        let terms = g.contract_terms(star, None).unwrap();
+        let reply = g.negotiate(star, &terms.role, 1, 0, 1, &Default::default()).unwrap();
+        assert!(reply.over && reply.text.contains("clube menor"), "{reply:?}");
         let medical = g.news().iter().find(|n| n.title.contains("atualiza a situação")).unwrap();
         assert!(medical.body.contains("relatório"), "{}", medical.body);
         let fitness = g.news().iter().find(|n| n.title.contains("apresenta relatório")).unwrap();

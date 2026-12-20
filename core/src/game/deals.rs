@@ -2019,7 +2019,7 @@ Confirme até {}.",
             let years = contract_years(f.age, &mut self.deal_rng(o.person, 0x5A1E));
             let kind = self.kind_of(o.buyer)?;
             // Um dos valiosos: a direção e os adeptos não gostam (antes de ele sair)
-            let idol = self.idol_sold(o.person)?;
+            let idol = self.idol_sold(o.person, Some(o.buyer))?;
             let terms = DealTerms { fee, ..o.deal_terms() };
             self.execute_move(o.person, Some(self.club_id), Some(o.buyer), fee, wage, years, "transfer", kind)?;
             self.settle_terms(o.person, o.buyer, self.club_id, &terms)?;

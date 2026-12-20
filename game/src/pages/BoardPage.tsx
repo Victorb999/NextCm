@@ -7,10 +7,11 @@ import type { BoardConfidence } from '../bindings/BoardConfidence'
 import type { BoardLine } from '../bindings/BoardLine'
 import type { BoardRequest } from '../bindings/BoardRequest'
 import type { BoardView } from '../bindings/BoardView'
-import { BottomBar, ErrorBox, Link, Panel, ScreenHeader } from '../components/Screen'
+import type { FanTopic } from '../bindings/FanTopic'
+import { BottomBar, ErrorBox, Link, Panel, ScreenHeader, Tabs } from '../components/Screen'
 import { money, moneyStep, wage } from '../format'
 import { useGame } from '../game'
-import { useEscBack, useNav } from '../nav'
+import { useEscBack, useNav, useScreenState } from '../nav'
 
 // "Confiança da Direcção" (menu do treinador): o que a direção pensa do treinador, das finanças,
 // dos adeptos e dos jogadores valiosos, em parágrafos como no CM. "Pedido à Direcção" abre a
@@ -127,6 +128,48 @@ function LineText({ line }: { line: BoardLine }) {
   )
 }
 
+function LevelBar({ level, bar }: { level: number; bar: string }) {
+  return (
+    <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-black/50">
+      <div className={`h-full rounded ${bar}`} style={{ width: `${level}%` }} />
+    </div>
+  )
+}
+
+/** Um assunto da torcida: o porta-voz, as frases e a barra; o Resumo traz também os outros. */
+function Supporters({ topic, all, onPick }: { topic: FanTopic; all: FanTopic[]; onPick: (key: string) => void }) {
+  return (
+    <Panel title={topic.label} className="shrink-0">
+      <div className="px-4 py-3">
+        <div className="text-[13px] text-cm-muted">
+          <b className={LINE_STYLE.fans?.colour}>{topic.speaker}</b>, porta-voz da torcida
+        </div>
+        {topic.lines.map((l, i) => (
+          <div key={i} className={i ? 'mt-1 text-[15px] text-cm-text' : 'text-[17px] leading-snug text-white'}>
+            <LineText line={l} />
+          </div>
+        ))}
+        <LevelBar level={topic.level} bar={LINE_STYLE.fans?.bar ?? ''} />
+      </div>
+      {topic.key === 'summary' && (
+        <div className="cm-zebra border-t border-cm-line">
+          {all
+            .filter((t) => t.key !== 'summary')
+            .map((t) => (
+              <div key={t.key} className="px-4 py-2">
+                <Link className="font-bold text-cm-mint" onClick={() => onPick(t.key)}>
+                  {t.label}
+                </Link>
+                <div className="text-[15px] text-white">{t.lines[0]?.text}</div>
+                <LevelBar level={t.level} bar={LINE_STYLE.fans?.bar ?? ''} />
+              </div>
+            ))}
+        </div>
+      )}
+    </Panel>
+  )
+}
+
 /** Equilibrar orçamentos (como no FM): uma barra entre os fundos de transferências e a folha
  * semanal. Os limites e o custo vêm do core; ao largar a barra, o core grava. */
 function BudgetBalance({ onChange }: { onChange: () => void }) {
@@ -210,6 +253,7 @@ export default function BoardPage() {
   useEscBack()
   const [view, setView] = useState<BoardConfidence | null>(null)
   const [meeting, setMeeting] = useState<Kind | null>(null)
+  const [tab, setTab] = useScreenState('tab', 'board')
   const [error, setError] = useState<string | null>(null)
 
   useLoad(() => api.boardConfidence(), [], setView, setError)
@@ -226,6 +270,9 @@ export default function BoardPage() {
       />
     )
   }
+
+  const topics = view?.supporters ?? []
+  const topic = topics.find((t) => t.key === tab)
 
   return (
     <div className="flex h-full flex-col">
@@ -244,9 +291,18 @@ export default function BoardPage() {
           </>
         }
       />
-      <div className="mx-2 flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
+      <Tabs
+        tabs={[
+          { key: 'board', label: 'Diretoria' },
+          ...topics.map((t) => ({ key: t.key, label: t.key === 'summary' ? 'Torcida' : t.label })),
+        ]}
+        active={topic ? tab : 'board'}
+        onChange={setTab}
+      />
+      <div className="mx-2 mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
         <ErrorBox>{error}</ErrorBox>
-        <div className="shrink-0 overflow-hidden rounded-md bg-cm-surface">
+        {topic && <Supporters topic={topic} all={topics} onPick={setTab} />}
+        <div className={`shrink-0 overflow-hidden rounded-md bg-cm-surface ${topic ? 'hidden' : ''}`}>
           <div className="cm-zebra">
             {view?.lines.map((l) => {
               const st = LINE_STYLE[l.kind] ?? LINE_STYLE.performance
@@ -258,18 +314,14 @@ export default function BoardPage() {
                     <div className="text-[17px] leading-snug text-white">
                       <LineText line={l} />
                     </div>
-                    {l.level !== null && (
-                      <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-black/50">
-                        <div className={`h-full rounded ${st.bar}`} style={{ width: `${l.level}%` }} />
-                      </div>
-                    )}
+                    {l.level !== null && <LevelBar level={l.level} bar={st.bar} />}
                   </div>
                 </div>
               )
             })}
           </div>
         </div>
-        {view && (
+        {view && !topic && (
           <div className="flex shrink-0 flex-wrap gap-x-6 gap-y-1 rounded-md bg-cm-surface px-4 py-2 font-mono text-[12px] uppercase tracking-wider text-cm-dim">
             <span>
               Expectativa: <b className="normal-case text-white">{view.goal.charAt(0).toUpperCase() + view.goal.slice(1)}</b>
@@ -282,7 +334,7 @@ export default function BoardPage() {
             </span>
           </div>
         )}
-        {view && <BudgetBalance onChange={() => api.boardConfidence().then(setView, (e) => setError(String(e)))} />}
+        {view && !topic && <BudgetBalance onChange={() => api.boardConfidence().then(setView, (e) => setError(String(e)))} />}
       </div>
       <BottomBar onLeft={nav.back} />
     </div>

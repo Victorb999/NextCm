@@ -2,7 +2,8 @@
 //! Observar Jogador, o olheiro escreve um cartão com a melhor posição, a habilidade e o potencial
 //! (em estrelas, contra o elenco e a liga do clube), o caráter, os pontos fortes e fracos, se ele
 //! viria e quando, e a recomendação. Sobre um jogador do elenco (o cartão do preparador), em vez
-//! da transferência vem o treino, e a recomendação diz se ele é bom. Fica guardado (o último por jogador) e aparece na aba
+//! da transferência vem o treino, e a recomendação diz se ele é bom; sobre um emprestado ao clube
+//! vêm os dois, e a recomendação diz se vale a pena contratá-lo em definitivo. Fica guardado (o último por jogador) e aparece na aba
 //! Relatórios do perfil; a mensagem traz só o resumo.
 
 use rusqlite::{OptionalExtension, params};
@@ -218,6 +219,8 @@ impl Game {
         let level = self.squad_level()?;
         let own =
             conn.query_row("SELECT club_id FROM people WHERE id = ?", [person], |r| r.get::<_, Option<i32>>(0))? == Some(self.club_id);
+        // Emprestado ao clube: treina cá, mas o que interessa é se vale a pena comprá-lo ao dono
+        let loaned_in = own && self.loan_of(person)?.is_some_and(|l| l.0 != self.club_id);
         let (stars, age, room, seen) = self.judge_seen(person, judgement, potential, level)?;
         let stars = stars as u8;
         let mut sections = Vec::new();
@@ -400,6 +403,8 @@ impl Game {
                 ("Sem Comentários", format!("{scout_name} não tem nada a comentar sobre os treinos de {first}."))
             };
             sections.push(section("Treino", Some(value.into()), None, vec![line]));
+        }
+        if own && !loaned_in {
             let rec = if age <= 23 { ((stars as u32 + 2 * pot_stars as u32) as f64 / 3.0).round() as u8 } else { stars }.clamp(1, 5);
             let line = match rec {
                 5 => format!("{scout_short} acredita que {first} é um jogador excepcional."),
@@ -414,21 +419,35 @@ impl Game {
 
         // Transferência: se viria, o valor e quando pode assinar um pré-contrato
         let mut lines = Vec::new();
+        let facts = self.facts(person)?;
+        // O emprestado compara com o clube dono, como ao negociar o contrato
+        let refusal = match &facts {
+            Some(f) if loaned_in => self.move_refusal(person, f, self.loaned_in_from(person, f)?, 0)?,
+            _ => None,
+        };
         let unwilling = match self.unwilling_sql()? {
+            _ if loaned_in => refusal.is_some(),
             Some(sql) => conn.query_row(&format!("SELECT COUNT(*) > 0 FROM ({sql}) WHERE id = ?"), [person], |r| r.get::<_, bool>(0))?,
             None => false,
         };
-        let facts = self.facts(person)?;
         let free = facts.as_ref().is_some_and(|f| f.is_free());
-        lines.push(if unwilling {
+        lines.push(if loaned_in && unwilling {
+            format!("{scout_name} acha que {first} não quer ficar no nosso clube em definitivo.")
+        } else if loaned_in {
+            format!("{scout_name} acha que {first} aceitaria ficar no nosso clube em definitivo.")
+        } else if unwilling {
             format!("{scout_name} acha que {first} não tem a menor intenção de vir para o nosso clube neste momento.")
         } else {
             format!("{scout_name} acha que {first} aceitaria vir para o nosso clube.")
         });
+        lines.extend(refusal);
         if let Some(f) = &facts {
             if free {
                 lines.push(format!("{scout_short} lembra que {first} está sem contrato e pode assinar já."));
-            } else if f.club != Some(self.club_id) {
+            } else if loaned_in || f.club != Some(self.club_id) {
+                if let Some((_, fee)) = self.option_of(person)? {
+                    lines.push(format!("{scout_short} lembra que temos a opção de compra por {}.", money(fee)));
+                }
                 if let Some(owner) = self.loan_of(person)?.map(|l| l.0).or(f.club) {
                     lines.extend(self.sale_lines(person, f, owner, &first)?);
                 }
@@ -446,10 +465,14 @@ impl Game {
                 }
             }
         }
-        let value = if unwilling {
+        let value = if unwilling && loaned_in {
+            "Não ficaria"
+        } else if unwilling {
             "Não viria"
         } else if free {
             "Livre"
+        } else if loaned_in {
+            "Ficaria"
         } else {
             "Viria"
         };
@@ -459,6 +482,11 @@ impl Game {
         let rec = if age <= 23 { ((stars as u32 + 2 * pot_stars as u32) as f64 / 3.0).round() as u8 } else { stars };
         let rec = if unwilling && rec > 1 { rec - 1 } else { rec }.clamp(1, 5);
         let line = match rec {
+            5 if loaned_in => format!("{scout_short} recomenda fazer logo uma proposta para contratar {first} em definitivo."),
+            4 if loaned_in => format!("{scout_short} acha que vale a pena fazer uma proposta para contratar {first} em definitivo."),
+            3 if loaned_in => format!("{scout_short} acha que só vale a pena contratar {first} em definitivo se o preço for bom."),
+            2 if loaned_in => format!("{scout_short} acha que não vale a pena contratar {first} em definitivo."),
+            _ if loaned_in => format!("{scout_short} não recomenda contratar {first} em definitivo: melhor deixar o empréstimo acabar."),
             5 => format!("{scout_short} acredita que {first} seria uma contratação de muita qualidade."),
             4 => format!("{scout_short} acredita que {first} seria um bom reforço para o elenco."),
             3 => format!("{scout_short} acha que {first} pode ser útil, mas não é prioridade."),
@@ -496,6 +524,10 @@ impl Game {
                 Some(crate::willingness::Holdout::Star) => format!("O {club} considera {first} uma peça indispensável do elenco."),
                 Some(crate::willingness::Holdout::Short) => {
                     format!("O {club} tem poucos para a posição de {first} e a janela fecha antes de ele poder repor.")
+                }
+                // Num emprestado, a chegada recente é a do empréstimo
+                Some(crate::willingness::Holdout::Recent) if f.club != Some(owner) => {
+                    format!("O {club} emprestou {first} há pouco e não quer vendê-lo tão cedo.")
                 }
                 Some(crate::willingness::Holdout::Recent) => {
                     format!("{first} chegou há pouco ao {club}, que não quer vendê-lo tão cedo.")

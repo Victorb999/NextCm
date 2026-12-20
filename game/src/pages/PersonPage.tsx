@@ -262,6 +262,7 @@ export default function PersonPage({ id, tab: startTab }: { id: number; tab?: st
     <div className="relative flex h-full flex-col">
       <PersonHeader
         p={person}
+        loan={market?.personId === id ? market : null}
         action={
           staffOptions.length > 0 ? (
             <PurpleMenu

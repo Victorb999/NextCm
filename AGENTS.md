@@ -53,6 +53,7 @@ Core em Rust, desktop em Tauri 2, interface em React + TypeScript + Tailwind, da
 | `core/src/game/staff_reports.rs` | Relatórios do médico e do preparador físico sobre um jogador do plantel |
 | `core/src/game/contracts.rs` | Propostas de contrato com resposta do jogador, contraproposta, confirmação e pré-contratos |
 | `core/src/game/board.rs` | Direção: expectativa, confiança, avisos e despedimento, orçamentos, Confiança da Direcção e adeptos |
+| `core/src/game/fans.rs` | Confiança da torcida por assunto: porta-vozes, ídolos, chegadas e saídas (`fan_moves`), o peso mensal na Diretoria e na moral |
 | `core/src/game/board_meeting.rs` | Reunião com a Direcção: estádio, camadas jovens, fundos, mais tempo |
 | `core/src/game/league_meeting.rs` | Reunião com a Federação: queixas sobre a arbitragem, adiamento de jogos |
 | `core/src/tactics.rs` | Formações, escolha automática, `Selection` do treinador, `tactics_from_selection` |
