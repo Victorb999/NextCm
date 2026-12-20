@@ -33,7 +33,7 @@ const SALARY_LABEL: Record<string, string> = {
   year: 'Salário Anual',
 }
 
-/** "Este jogador é ..." — a lista de funções, com as vetadas a roxo (pela idade ou pelos valores),
+/** "Este jogador é ..." — a lista de funções, com as vetadas a roxo (só as de jovem, pela idade ou pelos valores),
  * o "*" na que ele espera e o salário máximo que a direção autoriza em cada uma. */
 function RolePicker({ terms, onPick }: { terms: ContractTerms; onPick: (role: string) => void }) {
   const nav = useNav()
@@ -67,8 +67,8 @@ function RolePicker({ terms, onPick }: { terms: ContractTerms; onPick: (role: st
           {terms.wage > terms.maxWage && (
             <div className="pt-3 text-[16px] text-cm-dim">
               Na função que espera, {terms.name} pede {wageText(terms.wage, true)} e a diretoria autoriza até{' '}
-              {wageText(terms.maxWage, true)}. Os limites de cada função sobem com a folha: passe fundos de transferências para os salários
-              em Equilibrar orçamentos (Confiança da Diretoria).
+              {wageText(terms.maxWage, true)}: você pode oferecer até esse teto e ele decide. Os limites de cada função sobem com a folha:
+              passe fundos de transferências para os salários em Equilibrar orçamentos (Confiança da Diretoria).
             </div>
           )}
         </div>
@@ -115,7 +115,7 @@ function Proposal({ terms, onRole }: { terms: ContractTerms; onRole: () => void 
   const nav = useNav()
   const game = useGame()
   const period = wagePeriod()
-  const [w, setW] = useState(terms.wage)
+  const [w, setW] = useState(Math.min(terms.wage, terms.maxWage))
   const [bonus, setBonus] = useState(terms.bonus)
   const [years, setYears] = useState(terms.years)
   const [tab, setTab] = useState<'basic' | 'bonuses' | 'clauses'>('basic')

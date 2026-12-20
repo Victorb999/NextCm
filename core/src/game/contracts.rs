@@ -886,6 +886,22 @@ mod tests {
         let o2 = g.open_contract(countered.0).unwrap().unwrap();
         let err = g.answer_contract(&o2, "accept").unwrap_err().to_string();
         assert!(err.contains("diretoria"), "{err}");
+        // Pelos valores, a direção só veta as funções de jovem; nas outras o treinador oferece o teto
+        g.world.conn.execute("UPDATE board SET wage_budget = 1000000000, max_wage = 1000 WHERE id = 1", []).unwrap();
+        let young = squad
+            .iter()
+            .copied()
+            .find(|&id| {
+                id != agreed.0 && id != countered.0 && g.facts(id).unwrap().unwrap().age <= 21 && g.contract_terms(id, None).is_ok()
+            })
+            .expect("um jovem no elenco");
+        let t = g.contract_terms(young, Some("key")).unwrap();
+        assert!(t.wage > t.max_wage, "pede mais do que o teto: {} {}", t.wage, t.max_wage);
+        for r in &t.roles {
+            assert_eq!(r.allowed, !r.youth, "{}: {:?}", r.key, r.veto);
+        }
+        assert!(g.negotiate(young, "key", t.max_wage + 1, 0, 2, &Default::default()).is_err(), "acima do teto não passa");
+        assert!(g.negotiate(young, "key", t.max_wage, 0, 2, &Default::default()).unwrap().pending, "o teto segue para o jogador");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

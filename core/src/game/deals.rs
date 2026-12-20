@@ -1314,13 +1314,14 @@ impl Game {
         Ok(out)
     }
 
-    /// O veto da direção a uma função: pela idade (as de jovem) ou pelos valores envolvidos
-    /// (o salário que ele pediria passa o que a direção autoriza).
+    /// O veto da direção a uma função, só nas de jovem: pela idade ou pelos valores envolvidos
+    /// (o salário que ele pediria passa o que a direção autoriza). Nas outras há só o teto: o
+    /// treinador oferece até lá e o jogador decide.
     pub(super) fn role_veto(&self, person: i32, f: &Facts, role: usize, renewal: bool, free: bool) -> Result<Option<String>> {
         if !Self::role_allowed(role, f.age) {
             return Ok(Some("Vetado pela diretoria devido à idade do jogador".into()));
         }
-        if self.demand(person, f, role, renewal, free)?.wage > self.role_max_wage(role)? {
+        if role >= 4 && self.demand(person, f, role, renewal, free)?.wage > self.role_max_wage(role)? {
             return Ok(Some("Vetado pela diretoria devido aos valores envolvidos".into()));
         }
         Ok(None)
