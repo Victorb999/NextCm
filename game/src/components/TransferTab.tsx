@@ -94,17 +94,15 @@ export function OfferButtons({
       {offer.actions.length > 0 &&
         portal(
           <div className={actionsTarget ? 'flex gap-1' : 'mt-2 flex flex-wrap gap-1'}>
-            {offer.actions
-              .filter((a) => !asking || a.key === 'confirm' || a.key === 'withdraw')
-              .map((a) => (
-                <button
-                  key={a.key}
-                  className={actionsTarget ? 'cm-purple h-6 min-w-32 px-3' : 'cm-purple h-7 min-w-36'}
-                  onClick={() => click(a.key)}
-                >
-                  {a.label}
-                </button>
-              ))}
+            {offer.actions.map((a) => (
+              <button
+                key={a.key}
+                className={actionsTarget ? 'cm-purple h-6 min-w-32 px-3' : 'cm-purple h-7 min-w-36'}
+                onClick={() => click(a.key)}
+              >
+                {a.label}
+              </button>
+            ))}
           </div>,
         )}
       {error && <div className="mt-1 text-[15px] font-bold text-cm-red">{error}</div>}
