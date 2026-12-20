@@ -1579,6 +1579,21 @@ mod tests {
         let pace = player(&dir, &file, found[0].id).unwrap();
         assert!(pace.attributes.iter().any(|a| a.key == "pace" && a.shown >= 18));
         assert!(search(&dir, &file, &EditorFilter { listing: Some("nada".into()), ..Default::default() }).is_err());
+        // Um de enchimento e um aposentado: fora da procura, mas o elenco do clube continua completo
+        let team = squad(&dir, &file, 7568).unwrap();
+        let hidden = &team[..2];
+        let found = |h: &crate::EditorHit| {
+            let f = EditorFilter { query: h.name.clone(), ..Default::default() };
+            search(&dir, &file, &f).unwrap().iter().any(|x| x.id == h.id)
+        };
+        let listed = || hidden.iter().filter(|h| found(h)).count();
+        assert_eq!(listed(), 2);
+        let world = open_save(&dir, &file).unwrap();
+        world.conn.execute("INSERT INTO ghosts (person_id) VALUES (?)", [hidden[0].id]).unwrap();
+        world.conn.execute("INSERT INTO retired (person_id, date) VALUES (?, '2026-01-01')", [hidden[1].id]).unwrap();
+        drop(world);
+        assert_eq!(listed(), 0);
+        assert_eq!(squad(&dir, &file, 7568).unwrap().len(), team.len());
         let opts = options(&dir, &file).unwrap();
         assert!(!opts.divisions.is_empty() && !opts.nations.is_empty());
 

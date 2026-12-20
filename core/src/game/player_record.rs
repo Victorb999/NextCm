@@ -628,13 +628,42 @@ impl Game {
             }
         }
         // Como chegou a cada clube durante o jogo: a transferência na linha da época
-        let moves: Vec<(i32, String, String, i64)> = self
+        type Move = (Option<i32>, Option<i32>, String, String, i64);
+        let moves: Vec<Move> = self
             .world
             .conn
-            .prepare_cached("SELECT to_club, date, kind, fee FROM transfers WHERE person_id = ? AND to_club IS NOT NULL ORDER BY date")?
-            .query_map([p.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .prepare_cached("SELECT from_club, to_club, date, kind, fee FROM transfers WHERE person_id = ? ORDER BY date, id")?
+            .query_map([p.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        for (club, day, kind, fee) in moves {
+        // O clube de onde saiu sem lá ter jogado (juniores, equipas B, empréstimos) também conta, a zeros
+        for (i, (from, _, day, kind, _)) in moves.iter().enumerate() {
+            let Some(club) = *from else { continue };
+            // Quem sai na janela de abertura fez a época anterior, salvo se só chegou depois
+            let before = date::add_days(day, -62).unwrap_or_else(|| day.clone());
+            let arrived = moves[..i].iter().rev().find(|m| m.1 == *from).map(|m| m.2.clone());
+            let division = self.calendar_division(club)?;
+            let year = regulation::season_of(division, &arrived.map_or(before.clone(), |a| a.max(before)));
+            // O fim de um empréstimo conta pela época; nos outros, basta o clube já aparecer
+            let on_loan = kind == "return";
+            if out.iter().any(|s| s.club.as_ref().is_some_and(|c| c.id == club) && (!on_loan || s.year == year)) {
+                continue;
+            }
+            let at = out.iter().position(|s| s.year < year).unwrap_or(out.len());
+            out.insert(
+                at,
+                SeasonRecord {
+                    label: regulation::season_label(division, year),
+                    year,
+                    club: Some(self.club(club)),
+                    on_loan,
+                    stats: StatLine::default(),
+                    by_kind: Vec::new(),
+                    transfer: None,
+                },
+            );
+        }
+        for (_, club, day, kind, fee) in moves {
+            let Some(club) = club else { continue };
             let Some(division) = self.division_of(club)? else { continue };
             let year = regulation::season_of(division, &day);
             let text = match kind.as_str() {
@@ -694,6 +723,21 @@ impl Game {
         }
         p.honours.sort_by(|a, b| b.date.cmp(&a.date));
         Ok(())
+    }
+
+    /// A divisão que dá o calendário do clube: a dele ou, sem regulamento (equipas B), outra do país.
+    fn calendar_division(&self, club: i32) -> Result<i32> {
+        let divisions: Vec<i32> = self
+            .world
+            .conn
+            .prepare_cached(
+                "SELECT division_id FROM clubs WHERE division_id IS NOT NULL
+                 AND (id = ?1 OR nation_id = (SELECT nation_id FROM clubs WHERE id = ?1))
+                 GROUP BY division_id ORDER BY MAX(id = ?1) DESC, division_id",
+            )?
+            .query_map([club], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(divisions.iter().copied().find(|&d| regulation::get(d).is_some()).or(divisions.first().copied()).unwrap_or(0))
     }
 
     /// Liga, Taça ou Continentais, como no Historial do CM.
@@ -857,6 +901,31 @@ mod tests {
         g.release_player(played).unwrap();
         assert_eq!(g.facts(played).unwrap().unwrap().club, None);
         assert_eq!(g.cash_of(7568).unwrap(), cash - cost);
+        // Saiu da Roma B (8610) para o Stockport sem jogos: a Roma B fica no fim do histórico
+        let youth: i32 = g
+            .world
+            .conn
+            .query_row(
+                "SELECT id FROM people WHERE club_id = 8610 AND is_player = 1 AND id NOT IN (SELECT person_id FROM career_history) LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        g.date = "2026-07-12".into();
+        g.world.conn.execute("UPDATE people SET club_id = 9783 WHERE id = ?", [youth]).unwrap();
+        g.log_transfer(youth, Some(8610), Some(9783), 1_150_000, "transfer").unwrap();
+        let mut p = g.world.get_person(youth).unwrap();
+        g.fill_record(&mut p).unwrap();
+        let rows: Vec<_> = p.seasons.iter().map(|s| (s.label.as_str(), s.club.as_ref().unwrap().id, s.transfer.is_some())).collect();
+        assert_eq!(rows, [("2026/27", 9783, true), ("2025/26", 8610, false)]);
+        // Emprestado à Roma (8609) e de volta sem jogar: a época do empréstimo também aparece
+        g.date = "2026-08-20".into();
+        g.log_transfer(youth, Some(9783), Some(8609), 0, "loan").unwrap();
+        g.date = "2027-06-16".into();
+        g.log_transfer(youth, Some(8609), Some(9783), 0, "return").unwrap();
+        g.fill_record(&mut p).unwrap();
+        let rows: Vec<_> = p.seasons.iter().map(|s| (s.label.as_str(), s.club.as_ref().unwrap().id, s.on_loan)).collect();
+        assert_eq!(rows, [("2026/27", 9783, false), ("2026/27", 8609, true), ("2025/26", 8610, false)]);
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -214,7 +214,12 @@ fn player_rows(
 /// Procura jogadores num save fechado pelo nome e pelos filtros (os melhores primeiro).
 pub fn search(saves: &Path, file: &str, f: &EditorFilter) -> Result<Vec<EditorHit>> {
     let world = open_save(saves, file)?;
-    let mut wheres = vec!["p.search_name LIKE ? ESCAPE '!'".to_string()];
+    // Os aposentados e os de enchimento ficam de fora, como no Procurar do jogo
+    let mut wheres = vec![
+        "p.search_name LIKE ? ESCAPE '!'".to_string(),
+        "p.id NOT IN (SELECT person_id FROM retired)".into(),
+        "p.id NOT IN (SELECT person_id FROM ghosts)".into(),
+    ];
     let mut args: Vec<Value> = vec![like_of(&f.query).into()];
     let mut range = |expr: &str, min: Option<i64>, max: Option<i64>| {
         for (op, v) in [(">=", min), ("<=", max)] {
@@ -253,7 +258,7 @@ pub fn search(saves: &Path, file: &str, f: &EditorFilter) -> Result<Vec<EditorHi
     match f.club_status.as_deref() {
         None => {}
         Some("club") => wheres.push("p.club_id IS NOT NULL".into()),
-        Some("free") => wheres.push("p.club_id IS NULL AND p.id NOT IN (SELECT person_id FROM retired)".into()),
+        Some("free") => wheres.push("p.club_id IS NULL".into()),
         Some(other) => return Err(Error::Invalid(format!("Situação desconhecida: {other}."))),
     }
     match f.listing.as_deref() {
