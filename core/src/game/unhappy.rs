@@ -537,6 +537,15 @@ impl Game {
         Ok(self.squads.state(person).reserve && age <= YOUNG_AGE && self.valued_youth(person, age)?)
     }
 
+    /// Quer uma definição sobre o futuro: nas reservas, fora das listas, já sem idade de jovem e
+    /// ainda com uma função de jovem ou sem nenhuma. Uma função de adulto já é a definição.
+    pub(super) fn wants_future(&self, person: i32, age: i32) -> Result<bool> {
+        Ok(self.squads.state(person).reserve
+            && age > YOUNG_AGE
+            && matches!(self.stored_role(person)?.as_deref(), None | Some("prospect" | "youngster"))
+            && !self.on_any_list(person)?)
+    }
+
     /// Épocas que um jogador passou em clubes fora do seu país (pelo historial do banco).
     fn seasons_abroad(&self, person: i32) -> Result<i64> {
         Ok(self
@@ -674,7 +683,6 @@ impl Game {
         let mut club_new: std::collections::BTreeMap<&'static str, Vec<i32>> = Default::default();
         for p in &squad {
             let missed = self.squads.state(p.id).missed;
-            let reserve = self.squads.state(p.id).reserve;
             let mut new = Vec::new();
             // Titular sem jogar (os jovens com valor aceitam as reservas)
             let young_reserve = self.content_in_reserves(p.id, p.age)?;
@@ -686,10 +694,7 @@ impl Game {
             } else if missed == 0 || young_reserve {
                 self.remove_unhappy(p.id, "starter")?;
             }
-            // Nas reservas com 24 anos ou mais (ou mais novo sem ser um jovem com valor): quer
-            // ver o futuro esclarecido
-            // Na lista (de transferências ou de empréstimos) o futuro já está esclarecido
-            if reserve && !young_reserve && !self.on_any_list(p.id)? {
+            if self.wants_future(p.id, p.age)? {
                 if self.add_unhappy(p.id, "future")? && mine {
                     let name = self.person_name(p.id)?;
                     fresh.push(self.news_item(
@@ -697,8 +702,8 @@ impl Game {
                         "press",
                         format!("{name} quer saber o seu futuro"),
                         format!(
-                            "{name}, com {} anos e ainda nas reservas, quer uma definição sobre o futuro. Promova o jogador ao \
-                             elenco principal, empreste ou coloque na lista de transferências.",
+                            "{name}, com {} anos e ainda nas reservas, quer uma definição sobre o futuro. Defina a função dele \
+                             no elenco, promova o jogador ao elenco principal, empreste ou coloque na lista de transferências.",
                             p.age
                         ),
                     ));
@@ -1241,12 +1246,11 @@ mod tests {
         let future = g.transfer_view(young).unwrap().future;
         assert!(future.iter().any(|f| f == "Contente com a situação no clube"), "{future:?}");
 
-        // Com 23 e a função "apoio à primeira equipa", já não é um "jovem com valor": quer ver o
-        // futuro esclarecido; com a função "jovem com valor" (ou sem função), aceita as reservas
+        // Aos 23, com função de adulto (já definida) ou de jovem, não pede definição
         g.world.conn.execute("UPDATE people SET birth_date = '2002-01-01', birth_year = 2002 WHERE id = ?", [young]).unwrap();
         g.world.conn.execute("INSERT OR REPLACE INTO squad_roles (person_id, role) VALUES (?, 'backup')", [young]).unwrap();
         monday(&mut g, "2025-07-07");
-        assert!(g.unhappy_reasons(young).unwrap().contains(&reason_text("future").to_string()));
+        assert!(!g.unhappy_reasons(young).unwrap().contains(&reason_text("future").to_string()));
         g.world.conn.execute("INSERT OR REPLACE INTO squad_roles (person_id, role) VALUES (?, 'youngster')", [young]).unwrap();
         monday(&mut g, "2025-07-07");
         assert!(g.unhappy_reasons(young).unwrap().is_empty());
@@ -1257,6 +1261,16 @@ mod tests {
         let news = monday(&mut g, "2025-07-14");
         assert!(news.iter().any(|n| n.title.contains("quer saber o seu futuro")));
         assert!(g.unhappy_reasons(young).unwrap().contains(&reason_text("future").to_string()));
+        // Com função de adulto fica definido; a de jovem, que a idade já não permite, volta a pedir
+        g.set_squad_role(young, "backup").unwrap();
+        assert!(!g.unhappy_reasons(young).unwrap().contains(&reason_text("future").to_string()), "passa logo");
+        monday(&mut g, "2025-07-14");
+        assert!(!g.unhappy_reasons(young).unwrap().contains(&reason_text("future").to_string()));
+        assert!(!g.transfer_view(young).unwrap().future.iter().any(|f| f == reason_text("future")));
+        g.world.conn.execute("UPDATE squad_roles SET role = 'youngster' WHERE person_id = ?", [young]).unwrap();
+        monday(&mut g, "2025-07-14");
+        assert!(g.unhappy_reasons(young).unwrap().contains(&reason_text("future").to_string()));
+        g.world.conn.execute("DELETE FROM squad_roles WHERE person_id = ?", [young]).unwrap();
         // Um de enchimento nas mesmas condições nunca se queixa
         g.world.conn.execute("INSERT INTO ghosts (person_id) VALUES (?)", [young]).unwrap();
         let news = monday(&mut g, "2025-07-21");

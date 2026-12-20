@@ -1156,7 +1156,6 @@ impl Game {
         // Fora dos 11 melhores e sem entrar em campo há jogos seguidos (lesão e castigo não contam)
         let outside = rank >= 11 && self.squads.state(person).missed >= super::unhappy::STARTER_MISSED;
         // Nas reservas do treinador: os jovens estão contentes; aos 24, querem saber o futuro
-        let reserve = mine && self.squads.state(person).reserve;
         let young_reserve = mine && self.content_in_reserves(person, f.age)?;
         let absence = if mine { self.absence(person)? } else { None };
         match absence.as_ref().map(|a| a.0.as_str()) {
@@ -1183,8 +1182,7 @@ impl Game {
         if young_reserve {
             future.push("Entende que o clube tem um bom ambiente no vestiário".into());
             future.push("Contente com a situação no clube".into());
-        } else if reserve && !self.on_any_list(person)? {
-            // Na lista (de transferências ou de empréstimos) o futuro já está esclarecido
+        } else if mine && self.wants_future(person, f.age)? {
             future.push("Quer uma definição sobre o futuro".into());
         } else if outside && f.age <= 23 {
             future.push("Está tentando conquistar um lugar no time principal".into());
@@ -2186,7 +2184,7 @@ Confirme até {}.",
         })
     }
 
-    fn stored_role(&self, person: i32) -> Result<Option<String>> {
+    pub(super) fn stored_role(&self, person: i32) -> Result<Option<String>> {
         Ok(self.world.conn.query_row("SELECT role FROM squad_roles WHERE person_id = ?", [person], |r| r.get(0)).optional()?)
     }
 
@@ -2288,6 +2286,8 @@ Confirme até {}.",
         if !super::squad_moods::lesser_role(role) {
             self.remove_unhappy(person, "role")?;
         }
+        // A função está definida: já não pergunta pelo futuro
+        self.remove_unhappy(person, "future")?;
         let name = self.person_name(person)?;
         let mood = match new.cmp(&old) {
             std::cmp::Ordering::Less => {

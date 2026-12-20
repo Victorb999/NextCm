@@ -694,7 +694,7 @@ impl Game {
             self.world.conn.execute("DELETE FROM contract_talks WHERE person_id = ?", [o.person])?;
         }
         // Assinou: a vontade de sair fica para trás
-        for reason in ["contract", "bigger", "challenge", "blocked"] {
+        for reason in ["contract", "bigger", "challenge", "blocked", "future"] {
             self.remove_unhappy(o.person, reason)?;
         }
         Ok(())
