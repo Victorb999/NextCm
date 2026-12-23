@@ -5,7 +5,7 @@
 //! renovar, no fim do contrato o treinador sai do clube e fica livre.
 //!
 //! Os técnicos da IA renovam no fim do contrato se a diretoria confia neles; só um clube pequeno
-//! com dívidas pode não chegar ao que pedem. Os que saem deixam o lugar vago, como num despedimento.
+//! com dívidas pode não chegar ao que pedem, e quem é grande demais para o clube não fica. Os que saem deixam o lugar vago, como num despedimento.
 
 use rusqlite::{OptionalExtension, params};
 
@@ -20,7 +20,7 @@ const ANSWER_DAYS: i32 = 14;
 /// Confiança mínima para a Diretoria renovar (com o treinador e com os da IA).
 const RENEW_CONFIDENCE: i32 = 50;
 /// A reputação a partir da qual um clube da IA paga sempre o que o técnico pede para ficar.
-const BIG_CLUB: i32 = 7000;
+pub(super) const BIG_CLUB: i32 = 7000;
 /// Vezes que a Diretoria contrapõe antes de encerrar a negociação.
 const COUNTERS: i32 = 2;
 
@@ -257,7 +257,8 @@ impl Game {
             let pays = asked <= max_wage || self.club_rep(club)? >= BIG_CLUB || self.debt_level(club)? == 0;
             let newsworthy = self.newsworthy(club)?;
             let club_name = self.club(club).short_name;
-            if confidence >= RENEW_CONFIDENCE && pays {
+            let stays = !self.too_big_for(coach, club)?;
+            if confidence >= RENEW_CONFIDENCE && pays && stays {
                 // Uma temporada a mais por cada 15 pontos de confiança acima do mínimo, até ao teto
                 let years = (1 + (confidence - RENEW_CONFIDENCE) as i64 / 15).min(max_years);
                 // Um contrato de antes deste ano (save antigo) conta a partir deste ano
@@ -273,15 +274,12 @@ impl Game {
                 }
                 continue;
             }
-            self.world
-                .conn
-                .execute("UPDATE people SET club_id = NULL, club_job = NULL, wage = 0, contract_expires = NULL WHERE id = ?", [coach])?;
-            self.log_staff_move(coach, Some(club), None)?;
-            self.world.conn.execute("DELETE FROM ai_boards WHERE club_id = ?", [club])?;
-            self.world.conn.execute("INSERT OR REPLACE INTO vacancies (club_id, since) VALUES (?, ?)", params![club, self.date])?;
+            self.coach_leaves(coach, club)?;
             if newsworthy {
                 let why = if confidence < RENEW_CONFIDENCE {
                     format!("a diretoria do {club_name} não quis renovar o contrato")
+                } else if !stays {
+                    format!("{name} procura um clube maior do que o {club_name}")
                 } else {
                     format!("{name} e o {club_name} não chegaram a acordo para renovar")
                 };
