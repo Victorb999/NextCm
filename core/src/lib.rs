@@ -5,6 +5,7 @@
 
 pub mod attributes;
 mod club;
+mod coach_style;
 mod competition;
 pub mod date;
 mod editor;

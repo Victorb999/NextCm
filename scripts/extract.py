@@ -286,6 +286,12 @@ CREATE TABLE preferences (
 CREATE TABLE club_preferences (
     club_id INTEGER NOT NULL, person_id INTEGER NOT NULL, liked INTEGER NOT NULL
 );
+
+-- Os jogadores-modelo do staff ("Preferred player models" do editor), por posição (0-7, POSITIONS)
+CREATE TABLE player_models (
+    person_id INTEGER NOT NULL, position INTEGER NOT NULL, target_id INTEGER NOT NULL,
+    PRIMARY KEY (person_id, position)
+);
 """
 
 INDEXES = """
@@ -505,6 +511,22 @@ def club_preferences(r):
                 yield {"club_id": club, "person_id": person, "liked": int(n < 3)}
 
 
+def player_models(r):
+    """Os 8 jogadores-modelo (non-player, byte 35; -1 = vazio), na ordem das 8 primeiras POSITIONS.
+    Só os que ainda são jogadores no banco (há modelos aposentados)."""
+    non_players = dict(r.table(T_NONPLAYER, 68))
+    players = {k for k, _ in r.table(T_PLAYER, 70)}
+    staff = [b for _, b in r.table(T_STAFF, staff_record_size(r))]
+    playing = {i32(b, 0) for b in staff if i32(b, 97) in players}
+    for b in staff:
+        record = non_players.get(i32(b, 105))
+        if record is None:
+            continue
+        for position, target in enumerate(struct.unpack_from("<8i", record, 35)):
+            if target in playing and target != i32(b, 0):
+                yield {"person_id": i32(b, 0), "position": position, "target_id": target}
+
+
 def career_history(r):
     seen = set()  # o banco tem entradas duplicadas
     for _, b in r.table(T_STAFF_HISTORY, 17):
@@ -556,6 +578,7 @@ def main():
         "career_history": insert(db, "career_history", career_history(r)),
         "preferences": insert(db, "preferences", preferences(r)),
         "club_preferences": insert(db, "club_preferences", club_preferences(r)),
+        "player_models": insert(db, "player_models", player_models(r)),
     }
     db.executescript(INDEXES)
     db.execute("ANALYZE")  # estatísticas para o planejador escolher bons índices
@@ -563,7 +586,7 @@ def main():
         "source": os.path.basename(os.path.normpath(args.src)),
         "year_offset": args.year_offset,
         "extracted_at": dt.datetime.now().isoformat(timespec="seconds"),
-        "schema_version": 11,
+        "schema_version": 12,
     }.items()))
     db.commit()
     db.close()

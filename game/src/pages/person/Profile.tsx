@@ -14,22 +14,16 @@ import InfoRows from './InfoRows'
 const STAFF_ATTRIBUTES: [string, string][] = [
   ['adaptability', 'Adaptabilidade'],
   ['ambition', 'Ambição'],
-  ['attacking', 'Ataque'],
   ['judging_potential', 'Avaliar Potencial'],
   ['judgement', 'Avaliar Jogadores'],
   ['determination', 'Determinação'],
   ['discipline', 'Disciplina'],
   ['physiotherapy', 'Fisioterapia'],
-  ['offside', 'Fora de Jogo'],
-  ['free_roles', 'Funções Livres'],
   ['man_handling', 'Gestão Humana'],
-  ['directness', 'Jogo Direto'],
   ['youngsters', 'Jovens'],
   ['loyalty', 'Lealdade'],
-  ['marking', 'Marcação'],
   ['motivating', 'Motivação'],
   ['patience', 'Paciência'],
-  ['pressing', 'Pressing'],
   ['professionalism', 'Profissionalismo'],
   ['resources', 'Recursos'],
   ['tactics', 'Tática'],
@@ -149,6 +143,7 @@ export default function Profile({ p, market }: { p: PersonProfile; market?: Tran
     )
   }
   const ability = pl ?? p.staff
+  const style = pl ? null : p.staff?.style
   const total = p.season.reduce((t, s) => ({ apps: t.apps + s.apps, goals: t.goals + s.goals, assists: t.assists + s.assists }), {
     apps: 0,
     goals: 0,
@@ -166,6 +161,20 @@ export default function Profile({ p, market }: { p: PersonProfile; market?: Tran
             </div>
           )}
           <AttributeGrid items={items} />
+          {style && (
+            <Panel title="Estilo de Jogo">
+              <InfoRows
+                rows={[
+                  ['Tática Preferida', style.formation],
+                  ['Estilo de Jogo Preferido', style.style],
+                  ...(style.habits.length ? style.habits : ['-']).map((h, i): [string, string] => [i === 0 ? 'Outros' : '', h]),
+                  ['Estilo de Treino', style.training],
+                  ...style.models.map((m, i): [string, string] => [i === 0 ? 'Modelos de jogador' : '', m]),
+                  ...(style.favourites.length ? [['Pessoas favoritas', style.favourites.join(', ')] as [string, string]] : []),
+                ]}
+              />
+            </Panel>
+          )}
         </div>
         <div className="flex w-[250px] shrink-0 flex-col gap-2">
           {pl && (

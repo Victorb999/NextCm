@@ -4,8 +4,8 @@
 //! Diretoria aceita o que couber no teto dela, contrapõe duas vezes e depois encerra. Sem
 //! renovar, no fim do contrato o treinador sai do clube e fica livre.
 //!
-//! Os técnicos da IA renovam no fim do contrato pela confiança da diretoria e pelo que pedem
-//! (a ambição); sem acordo saem, e o lugar vago preenche-se como num despedimento.
+//! Os técnicos da IA renovam no fim do contrato se a diretoria confia neles; só um clube pequeno
+//! com dívidas pode não chegar ao que pedem. Os que saem deixam o lugar vago, como num despedimento.
 
 use rusqlite::{OptionalExtension, params};
 
@@ -19,6 +19,8 @@ const RENEW_DAYS: i32 = 120;
 const ANSWER_DAYS: i32 = 14;
 /// Confiança mínima para a Diretoria renovar (com o treinador e com os da IA).
 const RENEW_CONFIDENCE: i32 = 50;
+/// A reputação a partir da qual um clube da IA paga sempre o que o técnico pede para ficar.
+const BIG_CLUB: i32 = 7000;
 /// Vezes que a Diretoria contrapõe antes de encerrar a negociação.
 const COUNTERS: i32 = 2;
 
@@ -220,8 +222,6 @@ impl Game {
         self.offer_view(id)
     }
 
-    /// Os técnicos da IA com o contrato acabado: a diretoria renova se confia e se o que ele pede
-    /// cabe no teto dela; senão ele sai e o lugar fica vago.
     /// Técnicos da IA com o contrato da base de dados já vencido: mais um ano a partir de hoje
     /// (mesmo dia e mês), para não renovarem ou saírem todos no primeiro dia.
     pub(super) fn extend_expired_coaches(&self) -> Result<usize> {
@@ -233,6 +233,8 @@ impl Game {
         )?)
     }
 
+    /// Os técnicos da IA com o contrato acabado: a diretoria que confia renova. Os clubes grandes e
+    /// os que têm as contas em dia pagam o que ele pede; os outros, só o que cabe no teto deles.
     fn ai_coach_contracts(&mut self, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
         type Row = (i32, i32, String, i64, i32, String);
         let ended: Vec<Row> = self
@@ -248,12 +250,14 @@ impl Game {
             .collect::<rusqlite::Result<_>>()?;
         for (coach, club, name, wage, ambition, expires) in ended {
             let confidence = self.ai_confidence(club)?;
-            // O que ele pede: o salário de hoje (ou o do clube) e mais pela ambição
-            let asked = super::board::round_wage((wage.max(self.coach_wage(club)?) as f64 * (1.0 + ambition as f64 / 40.0)) as i64);
+            // O que ele pede: o salário do clube e mais pela ambição; quem já ganha acima disso, +10%
+            let standard = self.coach_wage(club)? as f64 * (1.0 + ambition as f64 / 40.0);
+            let asked = super::board::round_wage(standard.max(wage as f64 * 1.1) as i64);
             let (max_wage, max_years) = self.board_ceiling(club, wage, confidence)?;
+            let pays = asked <= max_wage || self.club_rep(club)? >= BIG_CLUB || self.debt_level(club)? == 0;
             let newsworthy = self.newsworthy(club)?;
             let club_name = self.club(club).short_name;
-            if confidence >= RENEW_CONFIDENCE && asked <= max_wage {
+            if confidence >= RENEW_CONFIDENCE && pays {
                 // Uma temporada a mais por cada 15 pontos de confiança acima do mínimo, até ao teto
                 let years = (1 + (confidence - RENEW_CONFIDENCE) as i64 / 15).min(max_years);
                 // Um contrato de antes deste ano (save antigo) conta a partir deste ano
@@ -394,7 +398,7 @@ mod tests {
             .conn
             .prepare(&format!(
                 "SELECT id, club_id FROM people WHERE club_job = 5 AND id <> {} AND club_id IN (SELECT id FROM clubs WHERE division_id IN ({}))
-                 ORDER BY id LIMIT 2",
+                 ORDER BY id LIMIT 5",
                 g.manager_id,
                 g.managed_sql(None)
             ))
@@ -403,16 +407,27 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        let [(keep, keep_club), (gone, gone_club)] = coaches[..] else { panic!("dois técnicos da IA") };
+        let [(keep, keep_club), (gone, gone_club), big, paid, broke] = coaches[..] else { panic!("cinco técnicos da IA") };
         for (coach, club, confidence) in [(keep, keep_club, 95), (gone, gone_club, 20)] {
             g.world.conn.execute("UPDATE people SET contract_expires = '2000-06-30', ambition = 1 WHERE id = ?", [coach]).unwrap();
             g.world.conn.execute("INSERT OR REPLACE INTO ai_boards (club_id, confidence) VALUES (?, ?)", [club, confidence]).unwrap();
+        }
+        // O ambicioso num clube que o quer: o grande endividado e o pequeno com as contas em dia
+        // pagam; o pequeno endividado não chega lá
+        for ((coach, club), rep, cash) in [(big, 9000, -900_000_000i64), (paid, 4000, 1_000_000), (broke, 4000, -900_000_000)] {
+            g.world
+                .conn
+                .execute("UPDATE people SET contract_expires = '2000-06-30', ambition = 20, wage = 0 WHERE id = ?", [coach])
+                .unwrap();
+            g.world.conn.execute("INSERT OR REPLACE INTO ai_boards (club_id, confidence) VALUES (?, 60)", [club]).unwrap();
+            g.world.conn.execute("UPDATE clubs SET reputation = ?, cash = ? WHERE id = ?", rusqlite::params![rep, cash, club]).unwrap();
         }
         let (mut fresh, mut next) = (Vec::new(), 100_000);
         g.manager_contract_day(&mut fresh, &mut next).unwrap();
         let club_of =
             |id: i32| -> Option<i32> { g.world.conn.query_row("SELECT club_id FROM people WHERE id = ?", [id], |r| r.get(0)).unwrap() };
         assert_eq!(club_of(keep), Some(keep_club), "renovou");
+        assert_eq!((club_of(big.0), club_of(paid.0), club_of(broke.0)), (Some(big.1), Some(paid.1), None));
         let expires: String = g.world.conn.query_row("SELECT contract_expires FROM people WHERE id = ?", [keep], |r| r.get(0)).unwrap();
         assert!(expires > g.date);
         assert_eq!(club_of(gone), None, "saiu no fim do contrato");

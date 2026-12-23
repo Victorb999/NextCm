@@ -145,7 +145,7 @@ impl Game {
         }
         // A equipa que o treinador deles deve escolher
         let state = self.club_state(opp, Some(m.competition_id));
-        let mut t = self.world.auto_tactics(opp, Some(&state), Default::default())?;
+        let mut t = self.world.auto_tactics(opp, Some(&state), None)?;
         self.mark_key_players(&mut t)?;
         body += &format!("\n\nCostuma jogar no {}.", t.formation);
         let mut keys: Vec<&crate::tactics::TacticPlayer> = t.starters.iter().filter_map(|s| s.player.as_ref()).collect();

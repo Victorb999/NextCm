@@ -423,6 +423,8 @@ impl Game {
             p.name = n.clone();
         }
         p.note = self.world.conn.query_row("SELECT text FROM notes WHERE person_id = ?", [p.id], |r| r.get(0)).optional()?;
+        p.spells = self.coach_spells(p.id)?;
+        self.fill_taste(p)?;
         if p.player.is_none() {
             return Ok(());
         }

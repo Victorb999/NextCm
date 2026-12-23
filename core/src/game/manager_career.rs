@@ -189,7 +189,7 @@ impl Game {
                 .into_iter()
                 .map(|(c, y)| format!("{} {y}", self.competition_name(c)))
                 .collect();
-            let awards = self.career_awards(club, &joined, &until)?;
+            let awards = self.career_awards(self.manager_id, club, &joined, &until)?;
             out.push(CareerClub { club: self.club(club), joined, left, purchases, spent, sales, received, releases, titles, awards });
         }
         Ok(out)

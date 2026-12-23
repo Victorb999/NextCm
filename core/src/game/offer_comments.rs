@@ -1,12 +1,13 @@
 //! Os Comentários da proposta de transferência (marco 4.0, item 5, como no FM08): o que o agente
 //! diz antes de o treinador propor. As posições que o clube vendedor procura (a mesma conta do
-//! mercado da IA: menos jogadores do que o mínimo ou um titular fraco), a cláusula de rescisão, o
-//! prazo da decisão e os extras que o clube valoriza. Só diz o que o core faz de facto.
+//! mercado da IA: menos jogadores do que o mínimo ou um titular fraco na formação do treinador), a
+//! cláusula de rescisão, o prazo da decisão e os extras que o clube valoriza. Só diz o que o core faz de facto.
 
 use super::deals::Facts;
-use super::market::{MIN_ROLE, ROLES, STARTERS, WEAK_STARTER, money_text, role_of};
+use super::market::{GAPS, MIN_ROLE, ROLES, WEAK_STARTER, money_text, role_of};
 use super::negotiation::REPLY_DAYS;
 use super::{Game, cm_date};
+use crate::engine::sector;
 use crate::{Result, date};
 
 /// Os papéis do mercado no plural, como o agente os diz.
@@ -16,8 +17,8 @@ const ROLE_NAMES: [&str; ROLES] = ["goleiros", "defensores", "meio-campistas", "
 const YOUNG: i32 = 23;
 
 impl Game {
-    /// As posições que um clube procura: as que têm menos do que o mínimo ou, sem nenhuma, a do
-    /// titular mais fraco abaixo do nível (a média dos 11 melhores), sem contar `leaving`.
+    /// As posições que um clube procura: as que têm menos do que o mínimo ou, sem nenhuma, as
+    /// dos titulares mais fracos abaixo do nível (a média dos 11 melhores), sem contar `leaving`.
     pub(super) fn club_needs(&self, club: i32, leaving: Option<i32>) -> Result<Vec<usize>> {
         let rows: Vec<(i32, i32, [i32; 4])> = self
             .world
@@ -34,27 +35,32 @@ impl Game {
             .query_map([club], |r| Ok((r.get(0)?, r.get(1)?, [r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?])))?
             .collect::<rusqlite::Result<_>>()?;
         let mut count = [0usize; ROLES];
-        let mut weakest = [0i32; ROLES];
         let (mut top, mut sum) = (0, 0);
         for (_, ca, pos) in rows.iter().filter(|r| Some(r.0) != leaving) {
             let role = role_of(pos[0], pos[1], pos[2], pos[3]);
             count[role] += 1;
-            if count[role] == STARTERS[role] {
-                weakest[role] = *ca;
-            }
             if top < 11 {
                 top += 1;
                 sum += ca;
             }
         }
         let level = sum / top.max(1);
-        // Como o mercado da IA: as posições com menos do que o mínimo ou, sem nenhuma, a do
-        // titular mais fraco abaixo do nível
+        // Como o mercado da IA: as posições com menos do que o mínimo ou, sem nenhuma, as
+        // funções mais fracas da formação do treinador
         let short: Vec<usize> = (0..ROLES).filter(|&r| count[r] < MIN_ROLE[r]).collect();
         if !short.is_empty() {
             return Ok(short);
         }
-        Ok((0..ROLES).filter(|&r| weakest[r] < level - WEAK_STARTER).min_by_key(|&r| weakest[r]).into_iter().collect())
+        let mut roles: Vec<usize> = self
+            .formation_gaps(club, level, leaving)?
+            .iter()
+            .filter(|(_, ca)| *ca < level - WEAK_STARTER)
+            .take(GAPS)
+            .map(|(slot, _)| sector(slot))
+            .collect();
+        roles.sort_unstable();
+        roles.dedup();
+        Ok(roles)
     }
 
     /// Os comentários do agente sobre uma proposta por `person` (de outro clube).

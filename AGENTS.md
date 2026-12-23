@@ -41,6 +41,7 @@ Core em Rust, desktop em Tauri 2, interface em React + TypeScript + Tailwind, da
 | `core/src/game/scouting.rs` | Conhecimento dos jogadores (atributos tapados), Observar Jogador, relatórios dos olheiros, orçamento limitado |
 | `core/src/game/scout_tasks.rs` | Tarefas dos olheiros (Designar Olheiro) e as listas das abas Olheiro #1–#7 |
 | `core/src/game/discipline.rs` | Disciplinar Jogador, elogiar e criticar na imprensa (`player_log`) |
+| `core/src/game/bonds.rs`, `core/src/coach_style.rs` | O técnico: jogadores-modelo, favoritos que nascem no jogo e o estilo (formação, passe, marcação) |
 | `core/src/game/jobs.rs` | Empregos: treinadores da IA e despedimentos, lugares vagos, candidaturas, mudar de clube, desemprego |
 | `core/src/game/manager_contract.rs` | Contrato do treinador: proposta de renovação 4 meses antes do fim (`offers.kind = 'renewal'`), negociação (`ask_renewal`, até duas contrapropostas), saída no fim; técnicos da IA renovam ou saem no fim do contrato |
 | `core/src/game/reserves.rs` | Equipa de reservas: despromover e promover |

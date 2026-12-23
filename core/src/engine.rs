@@ -10,9 +10,10 @@ use crate::tactics::{Instructions, Mentality, Passing, Tackling};
 use crate::{ClubTactics, Result, World};
 
 /// Golos esperados de uma equipa média em casa e fora (com o efeito do `LEAD_EASE` de
-/// `live.rs` e das diferenças entre equipas, a Série A fica em ~2,6 por jogo).
-const BASE_HOME: f64 = 1.44;
-const BASE_AWAY: f64 = 0.95;
+/// `live.rs`, das diferenças entre equipas e do estilo dos treinadores, dos quais mais de metade
+/// ataca, a Série A fica em ~2,6 por jogo).
+const BASE_HOME: f64 = 1.29;
+const BASE_AWAY: f64 = 0.85;
 /// Quanto a razão ataque/defesa pesa: com 2,55, ser 10% melhor dá ~27% mais golos.
 const K_ATTACK: f64 = 2.55;
 /// Peso de quem domina o meio-campo.
@@ -301,7 +302,7 @@ mod tests {
         assert!(h > 2.0 && a < 0.8, "favorito marca mais: {h:.2} x {a:.2}");
         // Equipas muito desiguais: o teto segura os golos esperados
         let (h, a) = expected_goals(&team(150.0), &team(50.0));
-        assert!(h > 3.5 && h < BASE_HOME * MAX_EDGE.exp() && a > 0.3, "{h:.2} x {a:.2}");
+        assert!(h > 2.4 * BASE_HOME && h < BASE_HOME * MAX_EDGE.exp() && a > 0.3 * BASE_AWAY, "{h:.2} x {a:.2}");
     }
 
     #[test]

@@ -14,6 +14,7 @@ use super::board::expectation;
 use super::deals::Offer;
 use super::{Game, NewsItem, cm_date};
 use crate::person::ClubRef;
+use crate::personality::step_down;
 use crate::{Error, Result, date};
 
 /// Confiança de um treinador da IA ao chegar, e as fronteiras da situação dele.
@@ -78,6 +79,29 @@ pub struct JobsView {
     pub rows: Vec<JobRow>,
     /// Sem clube (despedido).
     pub unemployed: bool,
+}
+
+/// Um treinador sem clube que os clubes da IA podem contratar.
+struct FreeCoach {
+    id: i32,
+    name: String,
+    ability: i32,
+    /// A reputação dele na escala dos clubes (0–10 000).
+    rep: i32,
+    ambition: i32,
+}
+
+/// O treinador livre para um clube de reputação `club_rep`: só quem aceita descer até ele (a
+/// margem da ambição, como a dos jogadores) e, desses, os com nome para o lugar (a distância que
+/// os clubes perdoam ao treinador do jogo sem clube): o de mais habilidade e reputação somadas.
+/// Sem nenhum com nome, o de mais reputação.
+fn pick_coach(pool: &[FreeCoach], club_rep: i32, barred: &[i32]) -> Option<usize> {
+    let willing = || pool.iter().enumerate().filter(|(_, c)| c.rep <= club_rep + step_down(c.ambition as f64) && !barred.contains(&c.id));
+    willing()
+        .filter(|(_, c)| c.rep + 2 * REP_REACH >= club_rep)
+        .max_by_key(|(_, c)| (c.ability + c.rep / 50, -c.id))
+        .or_else(|| willing().max_by_key(|(_, c)| (c.rep, c.ability, -c.id)))
+        .map(|(i, _)| i)
 }
 
 fn letter(rep: i32) -> &'static str {
@@ -363,34 +387,34 @@ impl Game {
         for o in self.offers_where("kind = 'job' AND status = 'pending' AND answer_on < ?1", params![self.date])? {
             self.set_status(o.id, "withdrawn", None)?;
         }
-        // Lugares vagos: ao fim de 14 dias o clube contrata o melhor treinador sem clube
+        // Lugares vagos: ao fim de 14 dias o clube contrata um treinador sem clube (`pick_coach`); os
+        // clubes de mais reputação escolhem primeiro
         let since = date::add_days(&self.date, -VACANCY_DAYS).unwrap_or_default();
-        let ready: Vec<i32> = self
+        let ready: Vec<(i32, String, i32)> = self
             .world
             .conn
             .prepare_cached(
-                "SELECT club_id FROM vacancies WHERE since <= ?
-                 AND club_id NOT IN (SELECT buyer FROM offers WHERE kind = 'job' AND status IN ('applied', 'pending')) ORDER BY club_id",
+                "SELECT v.club_id, v.since, COALESCE(c.reputation, 0) FROM vacancies v JOIN clubs c ON c.id = v.club_id WHERE v.since <= ?
+                 AND v.club_id NOT IN (SELECT buyer FROM offers WHERE kind = 'job' AND status IN ('applied', 'pending'))
+                 ORDER BY c.reputation DESC, v.club_id",
             )?
-            .query_map([&since], |r| r.get(0))?
+            .query_map([&since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        for club in ready {
+        let mut pool = if ready.is_empty() { Vec::new() } else { self.free_coaches()? };
+        for (club, vacant_since, club_rep) in ready {
             if club == self.club_id && !self.sacked() {
                 self.world.conn.execute("DELETE FROM vacancies WHERE club_id = ?", [club])?;
                 continue;
             }
-            let coach: Option<(i32, String)> = self
+            // Quem acabou de sair do clube não volta
+            let left: Vec<i32> = self
                 .world
                 .conn
-                .query_row(
-                    "SELECT p.id, p.display_name FROM people p JOIN non_players np ON np.person_id = p.id
-                     WHERE p.club_id IS NULL AND p.is_non_player = 1 AND p.id <> ? AND p.id NOT IN (SELECT person_id FROM retired)
-                     ORDER BY COALESCE(np.current_ability, 0) DESC, p.id LIMIT 1",
-                    [self.manager_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let Some((id, coach_name)) = coach else { continue };
+                .prepare_cached("SELECT person_id FROM staff_moves WHERE from_club = ? AND date >= ?")?
+                .query_map(params![club, vacant_since], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let Some(i) = pick_coach(&pool, club_rep, &left) else { continue };
+            let FreeCoach { id, name: coach_name, .. } = pool.swap_remove(i);
             // Contrato de duas temporadas, com o salário de treinador do clube
             let year: i32 = self.date[..4].parse().unwrap_or(0);
             self.world.conn.execute(
@@ -416,6 +440,25 @@ impl Game {
             self.unsolicited_offer(fresh, next_id)?;
         }
         Ok(())
+    }
+
+    /// Os treinadores sem clube nem seleção (os que saem de um clube ficam sem função; quem tem
+    /// outra, como os olheiros e os fisioterapeutas, não é treinador).
+    fn free_coaches(&self) -> Result<Vec<FreeCoach>> {
+        Ok(self
+            .world
+            .conn
+            .prepare_cached(
+                "SELECT p.id, p.display_name, COALESCE(np.current_ability, 0), COALESCE(np.current_reputation, 0) * 50, COALESCE(p.ambition, 10)
+                 FROM people p JOIN non_players np ON np.person_id = p.id
+                 WHERE p.club_id IS NULL AND p.is_non_player = 1 AND COALESCE(p.club_job, 5) IN (5, 15)
+                   AND (p.national_team_id IS NULL OR COALESCE(p.national_team_job, 0) <> 5)
+                   AND p.id <> ? AND p.id NOT IN (SELECT person_id FROM retired)",
+            )?
+            .query_map([self.manager_id], |r| {
+                Ok(FreeCoach { id: r.get(0)?, name: r.get(1)?, ability: r.get(2)?, rep: r.get(3)?, ambition: r.get(4)? })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// No dia 1 de cada mês, às vezes um clube convida o treinador por iniciativa própria: um
@@ -523,6 +566,19 @@ mod tests {
     use super::*;
 
     const PALMEIRAS: i32 = 7568;
+
+    #[test]
+    fn clubs_hire_coaches_of_their_size() {
+        let coach = |id, ability, rep| FreeCoach { id, name: String::new(), ability, rep, ambition: 12 };
+        // Um craque de nome, um médio, um pequeno muito bom, um desconhecido e um ex-jogador bom sem carreira
+        let pool = [coach(1, 160, 8250), coach(2, 125, 5000), coach(3, 150, 2500), coach(4, 90, 500), coach(5, 150, 2700)];
+        let hired = |rep, barred: &[i32]| pick_coach(&pool, rep, barred).map(|i| pool[i].id);
+        assert_eq!(hired(8000, &[]), Some(1));
+        assert_eq!(hired(4590, &[]), Some(2), "o de nome não desce à segunda divisão e o pequeno não tem nome");
+        assert_eq!(hired(2400, &[5]), Some(3));
+        assert_eq!(hired(8000, &[1]), Some(2), "quem saiu não volta: fica o de mais reputação");
+        assert_eq!(pick_coach(&pool[..1], 2400, &[]), None);
+    }
 
     #[test]
     fn sacked_coaches_and_new_jobs() {

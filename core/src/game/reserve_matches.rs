@@ -391,7 +391,7 @@ impl Game {
             pool.insert(id, Availability { injured: a.injured || !plays, suspended: false, reserve: second, ..a });
         }
         if plan.is_none() {
-            return self.world.auto_tactics(club, Some(&pool), Instructions::default());
+            return self.world.auto_tactics(club, Some(&pool), None);
         }
         let instructions = self.selection.as_ref().map(|s| s.instructions).unwrap_or_default();
         // Os escolhidos pelo treinador: o adjunto arruma-os no onze e completa com os outros
@@ -574,7 +574,7 @@ impl Game {
                 base.instructions = instructions;
                 self.world.assistant_tactics(club, Some(pool), &base)
             }
-            None => self.world.auto_tactics(club, Some(pool), instructions),
+            None => self.world.auto_tactics(club, Some(pool), Some(instructions)),
         }
     }
 

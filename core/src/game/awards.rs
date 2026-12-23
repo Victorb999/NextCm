@@ -617,9 +617,9 @@ impl Game {
             .collect())
     }
 
-    /// Os prémios do treinador do jogo num clube, entre duas datas, para o Currículo: os do mês
+    /// Os prémios de um treinador num clube, entre duas datas, para o Currículo e o Histórico: os do mês
     /// contados por liga ("Treinador do Mês Série A (3×)"), os da época por extenso.
-    pub(super) fn career_awards(&self, club: i32, from: &str, to: &str) -> Result<Vec<String>> {
+    pub(super) fn career_awards(&self, person: i32, club: i32, from: &str, to: &str) -> Result<Vec<String>> {
         let rows: Vec<(String, i32, String, i32, Option<f64>)> = self
             .world
             .conn
@@ -627,7 +627,7 @@ impl Game {
                 "SELECT date, competition, kind, rank, value FROM awards
                  WHERE person_id = ?1 AND club = ?2 AND date >= ?3 AND date <= ?4 ORDER BY date, rowid",
             )?
-            .query_map(params![self.manager_id, club, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .query_map(params![person, club, from, to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
             .collect::<rusqlite::Result<_>>()?;
         let mut months: Vec<(i32, usize)> = Vec::new();
         let mut out = Vec::new();

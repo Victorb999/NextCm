@@ -13,6 +13,7 @@ import type { PersonProfile } from '../bindings/PersonProfile'
 import { DialogFrame, Overlay } from '../components/Dialog'
 import DisciplineDialog from '../components/DisciplineDialog'
 import PersonRecords from '../components/PersonRecords'
+import CoachHistory from '../components/CoachHistory'
 import PlayerHistory from '../components/PlayerHistory'
 import ReportDialog from '../components/ReportDialog'
 import SquadRoleDialog from '../components/SquadRoleDialog'
@@ -389,7 +390,11 @@ export default function PersonPage({ id, tab: startTab }: { id: number; tab?: st
           </div>
         )}
         {person && !person.ghost && tab === 'injuries' && <Injuries p={person} />}
-        {person && !person.ghost && tab === 'history' && <PlayerHistory p={person} />}
+        {person && !person.ghost && tab === 'history' && person.spells.length > 0 && <CoachHistory p={person} />}
+        {person &&
+          !person.ghost &&
+          tab === 'history' &&
+          (person.spells.length === 0 || person.seasons.length + person.career.length > 0) && <PlayerHistory p={person} />}
         {person && !person.ghost && tab === 'records' && <PersonRecords p={person} />}
         {person && !person.ghost && tab === 'scout' && <ScoutReport p={person} />}
       </div>

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::attributes::{displayed_attributes, displayed_staff_attributes};
+use crate::coach_style::CoachStyle;
 use crate::search::{NATURAL_POSITION, position_label};
 use crate::{Error, Result, World};
 
@@ -73,6 +74,8 @@ pub struct StaffDetails {
     pub attributes: Attributes,
     /// Valores do banco, sem conversão (non_players + mentais de people).
     pub raw_attributes: Attributes,
+    /// A tática preferida e o estilo, de quem treina times (não dos olheiros, médicos e diretores).
+    pub style: Option<crate::coach_style::StyleView>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -145,6 +148,8 @@ pub struct PersonProfile {
     pub player: Option<PlayerDetails>,
     pub staff: Option<StaffDetails>,
     pub career: Vec<CareerEntry>,
+    /// Num jogo em curso: as passagens de alguém do staff, da mais recente à mais antiga.
+    pub spells: Vec<crate::game::CoachSpell>,
     /// Num jogo em curso: a carreira por época com as estatísticas (as épocas jogadas no jogo
     /// e, antes, as do patch só com jogos e golos), da mais recente à mais antiga.
     pub seasons: Vec<SeasonRecord>,
@@ -417,6 +422,7 @@ impl World {
                         player: None,
                         staff: None,
                         career: Vec::new(),
+                        spells: Vec::new(),
                         seasons: Vec::new(),
                         injuries: Vec::new(),
                         suspensions: Vec::new(),
@@ -505,7 +511,7 @@ impl World {
 
         person.staff = self
             .conn
-            .prepare_cached("SELECT * FROM non_players WHERE person_id = ?")?
+            .prepare_cached("SELECT n.*, p.club_job FROM non_players n JOIN people p ON p.id = n.person_id WHERE n.person_id = ?")?
             .query_row([id], |r| {
                 let mut attributes = attributes_from(
                     r,
@@ -517,11 +523,14 @@ impl World {
                         "current_reputation",
                         "world_reputation",
                         "preferred_formation",
+                        "club_job",
                     ],
                 )?;
                 attributes.extend(mental.clone());
                 let current_ability = r.get("current_ability")?;
+                let coaches = matches!(r.get::<_, Option<i32>>("club_job")?, None | Some(5..=8 | 12 | 13 | 15));
                 Ok(StaffDetails {
+                    style: coaches.then(|| CoachStyle::from_row(r).map(|s| s.view())).transpose()?,
                     current_ability,
                     potential_ability: r.get("potential_ability")?,
                     current_reputation: r.get("current_reputation")?,

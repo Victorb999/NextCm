@@ -844,7 +844,7 @@ mod tests {
         let state = g.club_state(BAYERN, Some(16));
         // (os emprestados e os das reservas, que a sub-21 também chama, não estão no plantel)
         assert!(int.iter().any(|id| state.contains_key(id)) && int.iter().all(|id| state.get(id).is_none_or(|a| !a.can_play())));
-        let t = g.world.auto_tactics(BAYERN, Some(&state), Default::default()).unwrap();
+        let t = g.world.auto_tactics(BAYERN, Some(&state), None).unwrap();
         assert!(t.starters.iter().filter_map(|s| s.player.as_ref()).all(|p| !int.contains(&p.id)));
 
         // Depois da janela (6 e 10/9): jogos feitos, classificação e todos de volta

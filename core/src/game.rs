@@ -20,6 +20,7 @@ mod awards;
 mod blocked_move;
 mod board;
 mod board_meeting;
+mod bonds;
 mod career_marks;
 mod celebrations;
 mod city;
@@ -28,6 +29,7 @@ mod clinch;
 mod club_moves;
 mod club_records;
 mod club_reputation;
+mod coach_history;
 mod competition_records;
 mod competition_stats;
 mod competitions;
@@ -113,6 +115,7 @@ pub(crate) use board::{SEASON_FUNDS, SHIFT_WEEKS, max_wage_for};
 pub use board_meeting::BoardRequest;
 pub use club_moves::{ClubMoves, MoveRow};
 pub use club_records::ClubRecords;
+pub use coach_history::CoachSpell;
 pub use competition_records::{RecordCategory, RecordEntry};
 pub use competition_stats::{CompetitionStats, PlayerStatRow, RecentXg, TeamStatRow};
 pub use competitions::{GroupTable, KoRoundView, StageView, TieView};
@@ -223,7 +226,8 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 89: o índice dos jogos de cada clube (`player_matches_club`).
 /// 90: o tempo de jogo (`game.play_seconds`), nas Informações do Jogo (5.0, item 4).
 /// 91: o que a torcida achou das chegadas e saídas (`fan_moves`), 5.0 item 9.
-pub const SAVE_VERSION: i32 = 91;
+/// 92: os jogadores-modelo dos técnicos (`player_models`), do banco.
+pub const SAVE_VERSION: i32 = 92;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -943,6 +947,8 @@ impl Game {
         add_world_columns(&rusqlite::Connection::open(&path)?, world_path)?;
         // Um world.sqlite de antes do esquema 11 não tem as preferências dos clubes
         add_club_preferences(&rusqlite::Connection::open(&path)?, world_path)?;
+        // Nem, antes do esquema 12, os jogadores-modelo
+        add_player_models(&rusqlite::Connection::open(&path)?, world_path)?;
         // Os nomes das nações em português
         crate::nation_names::translate_nations(&rusqlite::Connection::open(&path)?)?;
         crate::nation_names::name_national_teams(&rusqlite::Connection::open(&path)?)?;
@@ -1767,6 +1773,11 @@ impl Game {
             world.conn.execute("UPDATE game SET version = 91", [])?;
             version = 91;
         }
+        if version == 91 {
+            add_player_models(&world.conn, path)?;
+            world.conn.execute("UPDATE game SET version = 92", [])?;
+            version = 92;
+        }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
                 "Jogo salvo numa versão diferente do NextCM (formato {version}, esperado {SAVE_VERSION})."
@@ -2291,6 +2302,7 @@ impl Game {
             fresh.push(self.news_item(*next_id, "message", title, body));
             *next_id += 1;
         }
+        self.bonds_day()?;
         self.market_day(fresh, next_id)?;
         // Quem ficou sem clube (fim de contrato, dispensa) sai das listas de transferências
         self.world.conn.execute("DELETE FROM transfer_list WHERE person_id IN (SELECT id FROM people WHERE club_id IS NULL)", [])?;
@@ -2426,7 +2438,7 @@ impl Game {
     fn pre_match_expected(&self, m: &Match) -> Result<(f64, f64)> {
         let strength = |club: i32| -> Result<engine::TeamStrength> {
             let state = self.club_state(club, Some(m.competition_id));
-            Ok(engine::TeamStrength::from_tactics(&self.world.auto_tactics(club, Some(&state), Instructions::default())?))
+            Ok(engine::TeamStrength::from_tactics(&self.world.auto_tactics(club, Some(&state), None)?))
         };
         let (home, away) = (strength(m.home_id)?, strength(m.away_id)?);
         let (xh, xa) = if m.neutral { engine::expected_goals_neutral(&home, &away) } else { engine::expected_goals(&home, &away) };
@@ -2787,7 +2799,7 @@ impl Game {
     fn lineup(&self, club: i32, comp: i32) -> Result<(ClubTactics, Option<Vec<(Option<i32>, i32)>>)> {
         let state = self.club_state(club, Some(comp));
         if club != self.club_id || self.sacked() {
-            return Ok((self.world.auto_tactics(club, Some(&state), Instructions::default())?, None));
+            return Ok((self.world.auto_tactics(club, Some(&state), None)?, None));
         }
         // Sem número só joga quem o treinador escolheu (e aí o jogo espera o número): o adjunto,
         // ao escalar ou cobrir um indisponível, não os põe (um reforço chegado no dia, por exemplo)
@@ -2808,7 +2820,7 @@ impl Game {
                 Ok((self.world.tactics_from_selection(club, &sel, Some(&state))?, Some(changes)))
             }
             Some(sel) => Ok((self.world.assistant_tactics(club, Some(&pick), sel)?, None)),
-            None => Ok((self.world.auto_tactics(club, Some(&pick), Instructions::default())?, None)),
+            None => Ok((self.world.auto_tactics(club, Some(&pick), None)?, None)),
         }
     }
 
@@ -2859,7 +2871,7 @@ impl Game {
         let mut t = match (&self.selection, club == self.club_id) {
             (Some(sel), true) if !sel.auto => self.world.tactics_from_selection(club, sel, Some(&state))?,
             (Some(sel), true) => self.world.assistant_tactics(club, Some(&state), sel)?,
-            _ => self.world.auto_tactics(club, Some(&state), Instructions::default())?,
+            _ => self.world.auto_tactics(club, Some(&state), None)?,
         };
         t.editable = club == self.club_id;
         self.mark_key_players(&mut t)?;
@@ -4073,6 +4085,24 @@ fn add_club_preferences(conn: &rusqlite::Connection, near: &Path) -> Result<()> 
     filled
 }
 
+/// Os jogadores-modelo dos técnicos (save 92), copiados do `world.sqlite` mais próximo (vazia se
+/// ele não os tiver).
+fn add_player_models(conn: &rusqlite::Connection, near: &Path) -> Result<()> {
+    conn.execute_batch(bonds::MODELS_SCHEMA)?;
+    let Some(source) = World::locate(near).filter(|p| p.as_path() != near) else { return Ok(()) };
+    conn.execute("ATTACH DATABASE ? AS src", [source.to_string_lossy()])?;
+    let filled = (|| -> Result<()> {
+        let has: i64 =
+            conn.query_row("SELECT COUNT(*) FROM src.sqlite_master WHERE type = 'table' AND name = 'player_models'", [], |r| r.get(0))?;
+        if has > 0 {
+            conn.execute_batch("INSERT OR IGNORE INTO player_models SELECT person_id, position, target_id FROM src.player_models;")?;
+        }
+        Ok(())
+    })();
+    conn.execute_batch("DETACH DATABASE src")?;
+    filled
+}
+
 /// "da Série A", "do Mundial", "das Eliminatórias do Mundial (UEFA)".
 pub(super) fn of_name(name: &str) -> String {
     format!("{} {name}", article(name))
@@ -4766,7 +4796,7 @@ mod tests {
             away_tag: None,
             first_leg: None,
         };
-        let tactics = |id: i32| w.auto_tactics(id, None, Instructions::default()).unwrap();
+        let tactics = |id: i32| w.auto_tactics(id, None, None).unwrap();
         let play = |seed: u64, decider: Decider| {
             let rng = engine::match_rng(seed as i64, 1);
             let mut m = LiveMatch::new(w, fixture.clone(), tactics(home.id), tactics(away.id), None, true, rng).unwrap().deciding(decider);

@@ -2,7 +2,7 @@
 //! jogadores livres, devoluções de emprestados e dispensas no fim da janela. Corre todos os dias
 //! com a janela aberta (cada clube em rodízio, [`MARKET_DAY`]); lê-se uma vez um índice de todos os jogadores e
 //! cada clube gerido (menos o do treinador, que decide ele no passo 3) olha para o plantel:
-//! posições com poucos jogadores ou com titulares fracos para o nível do clube. Regras e
+//! posições com poucos jogadores ou com titulares fracos na formação do treinador. Regras e
 //! números em docs/roadmap/3.08-mercado.md.
 
 use std::collections::{HashMap, HashSet};
@@ -13,13 +13,15 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use ts_rs::TS;
 
+use super::bonds::FRIEND_EDGE;
 use super::news_subs::{SHORTLIST, TRANSFERS};
 use super::{Game, NewsItem, age_on, cm_date};
-use crate::engine::uniform;
+use crate::engine::{sector, uniform};
 use crate::finance::{self, market_value, wage_demand};
 use crate::person::ClubRef;
 use crate::personality;
 use crate::regulation::{self, SeasonKind};
+use crate::tactics::{Availability, NATURAL, NO_STATE, fit_for_role};
 use crate::willingness;
 use crate::{Result, date};
 
@@ -27,8 +29,6 @@ use crate::{Result, date};
 pub(super) const ROLES: usize = 4;
 /// Mínimo por papel num plantel (abaixo disto o clube procura e não vende).
 pub(super) const MIN_ROLE: [usize; ROLES] = [2, 6, 6, 3];
-/// Titulares por papel (para o titular mais fraco de cada posição).
-pub(super) const STARTERS: [usize; ROLES] = [1, 4, 4, 2];
 /// Plantel máximo (jogadores de 21 anos ou mais) para comprar; acima de `RELEASE_ABOVE`
 /// dispensa os piores no fim da janela, até `MAX_RELEASES`. Os mais novos não contam.
 const MAX_SQUAD: usize = 30;
@@ -67,6 +67,12 @@ const SPLURGE_BUDGET: f64 = 0.8;
 const SPLURGE_CEILING: i32 = 50;
 /// Um titular este CA abaixo do nível da equipa (a média dos 11 melhores) é para trocar.
 pub(super) const WEAK_STARTER: i32 = 6;
+/// Uma função da formação sem ninguém da posição conta como um titular este CA abaixo do nível
+/// (o clube procura a partir de 20 abaixo, como quando faltam jogadores no papel).
+const EMPTY_GAP: i32 = 25;
+/// O clube procura para uma das funções mais fracas, ao acaso entre estas: a mais fraca pode não
+/// ter ninguém no mercado.
+pub(super) const GAPS: usize = 3;
 /// Listas da IA: quantos na de transferências e na de empréstimos, o preço dos listados (parte
 /// do valor) e a vantagem (em CA) que têm na escolha de quem compra.
 const MAX_LISTED: usize = 3;
@@ -100,6 +106,9 @@ const EARLY_BIG_CHANCE: f64 = 0.2;
 const WINTER_DEAL: f64 = 0.2;
 const SUMMER_DEAL: f64 = 0.5;
 const WINTER_UPGRADE: f64 = 0.35;
+/// No verão, a parte das tentativas de reforçar um titular que segue em frente: a formação do
+/// treinador tem quase sempre uma função fraca, e sem isto havia mais 38% de transferências.
+const SUMMER_UPGRADE: f64 = 0.35;
 const WINTER_BIG_FEE: i64 = 25_000_000;
 const WINTER_BIG_CHANCE: f64 = 0.25;
 /// Um negócio da IA pode fazer-se em duas etapas ([`stage_chance`]): o acordo ("firma acordo
@@ -116,18 +125,28 @@ const LISTED_EDGE: i32 = 5;
 /// listas nem sai por empréstimo, mesmo fora dos planos.
 pub(super) const STAR_SHARE: f64 = 0.75;
 
-/// Quem está fora dos planos de um clube, como no CM: depois dos `MIN_ROLE` melhores da sua
-/// posição (2 guarda-redes, 6 defesas, 6 médios, 3 avançados), pelo CA. É quem o clube vende
-/// (os mais velhos) ou empresta (os jovens), valha o que valer, menos as estrelas.
-fn out_of_plans(squad: &[&Listing]) -> HashSet<i32> {
-    let mut seen = [0usize; ROLES];
-    let mut out = HashSet::new();
-    // A lista vem ordenada pelo CA
-    for l in squad {
-        if seen[l.role] >= MIN_ROLE[l.role] {
-            out.insert(l.id);
+/// Quem está fora dos planos de um clube: quem não cabe nas funções da formação do treinador
+/// (`roles`), pelo CA. Cada função tem os titulares e metade deles de suplentes, pelo menos um: no
+/// 4-4-2 são 2 por lateral, 3 zagueiros centrais...; no 5-3-2, 5 zagueiros e 2 por ala. É quem o
+/// clube vende (os mais velhos) ou empresta (os jovens), valha o que valer, menos as estrelas.
+fn out_of_plans(squad: &[&Listing], roles: &[String]) -> HashSet<i32> {
+    let mut room: Vec<(&str, usize)> = Vec::new();
+    for r in roles {
+        match room.iter_mut().find(|x| x.0 == r) {
+            Some(x) => x.1 += 1,
+            None => room.push((r, 1)),
         }
-        seen[l.role] += 1;
+    }
+    room.iter_mut().for_each(|x| x.1 += x.1.div_ceil(2));
+    let mut out = HashSet::new();
+    // A lista vem ordenada pelo CA; quem faz várias funções fica na que tem mais lugares
+    for l in squad {
+        match room.iter_mut().rev().filter(|x| x.1 > 0 && fit_for_role(&l.pos, x.0) >= NATURAL).max_by_key(|x| x.1) {
+            Some(x) => x.1 -= 1,
+            None => {
+                out.insert(l.id);
+            }
+        }
     }
     out
 }
@@ -146,6 +165,8 @@ struct Listing {
     ca: i32,
     pa: i32,
     role: usize,
+    /// As notas de posição e de lado, na ordem de `tactics::fit_for_role`.
+    pos: [Option<i32>; 12],
     age: i32,
     rep: i32,
     wage: i64,
@@ -175,8 +196,8 @@ pub(super) struct Market {
     by_id: HashMap<i32, usize>,
     /// Jogadores de cada clube, do melhor para o pior (CA).
     by_club: HashMap<i32, Vec<usize>>,
-    /// Jogadores de cada papel, do melhor para o pior (CA).
-    by_role: [Vec<usize>; ROLES],
+    /// Todos, do melhor para o pior (CA).
+    by_ca: Vec<usize>,
     /// Os 11 melhores de cada clube (custam mais).
     key: HashSet<i32>,
     /// Na lista de transferências do clube: mais baratos e os primeiros que a IA procura.
@@ -192,18 +213,13 @@ pub(super) struct Market {
 impl Market {
     fn new(listings: Vec<Listing>) -> Market {
         let by_id = listings.iter().enumerate().map(|(i, l)| (l.id, i)).collect();
-        let mut by_role: [Vec<usize>; ROLES] = Default::default();
-        for (i, l) in listings.iter().enumerate() {
-            by_role[l.role].push(i);
-        }
-        for r in &mut by_role {
-            r.sort_by(|&a, &b| listings[b].ca.cmp(&listings[a].ca).then(listings[a].id.cmp(&listings[b].id)));
-        }
+        let mut by_ca: Vec<usize> = (0..listings.len()).collect();
+        by_ca.sort_by_key(|&i| (std::cmp::Reverse(listings[i].ca), listings[i].id));
         let mut m = Market {
             listings,
             by_id,
             by_club: HashMap::new(),
-            by_role,
+            by_ca,
             key: HashSet::new(),
             listed: HashSet::new(),
             requested: HashSet::new(),
@@ -270,26 +286,20 @@ impl Market {
         }
     }
 
-    /// Tamanho (só os de 21 anos ou mais), contagens por papel, titular mais fraco de cada papel e nível (média dos 11 melhores).
-    fn shape(&self, club: i32) -> (usize, [usize; ROLES], [i32; ROLES], i32) {
+    /// Tamanho (só os de 21 anos ou mais), contagens por papel e nível (média dos 11 melhores).
+    fn shape(&self, club: i32) -> (usize, [usize; ROLES], i32) {
         let mut count = [0usize; ROLES];
-        let mut weakest = [0i32; ROLES];
-        let mut seen = [0usize; ROLES];
         let (mut n, mut top, mut sum) = (0usize, 0usize, 0i32);
         // O clube já está ordenado pelo CA
         for l in self.squad(club) {
             n += (l.age >= SENIOR_AGE) as usize;
             count[l.role] += 1;
-            seen[l.role] += 1;
-            if seen[l.role] == STARTERS[l.role] {
-                weakest[l.role] = l.ca;
-            }
             if top < 11 {
                 top += 1;
                 sum += l.ca;
             }
         }
-        (n, count, weakest, sum / top.max(1) as i32)
+        (n, count, sum / top.max(1) as i32)
     }
 }
 
@@ -319,6 +329,12 @@ pub(super) fn role_of(gk: i32, def: i32, mid: i32, att: i32) -> usize {
     } else {
         2
     }
+}
+
+/// O papel pelas notas de posição todas (a ordem de `tactics::fit_for_role`).
+fn role_of_positions(pos: &[Option<i32>; 12]) -> usize {
+    let best = |at: &[usize]| at.iter().map(|&i| pos[i].unwrap_or(1)).max().unwrap_or(1);
+    role_of(best(&[0]), best(&[1, 2, 7]), best(&[3, 4, 5]), best(&[6]))
 }
 
 /// Janela de transferências de um tipo de época num dia ("MM-DD").
@@ -428,8 +444,7 @@ struct Buyer {
     wage_room: f64,
     squad: usize,
     count: [usize; ROLES],
-    /// Titular mais fraco de cada papel e o nível do clube (média dos 11 melhores).
-    weakest: [i32; ROLES],
+    /// O nível do clube (média dos 11 melhores).
     level: i32,
     continent: i32,
     nation: i32,
@@ -445,16 +460,16 @@ impl Game {
     fn market_index(&self) -> Result<Vec<Listing>> {
         let today = self.date.clone();
         let today_days = date::parse(&today).unwrap_or(0);
-        type Row = (i32, Option<i32>, i32, i32, [i32; 4], Option<String>, Option<i32>, i32, i64, Option<String>, [i32; 3], [i32; 4]);
+        type Row =
+            (i32, Option<i32>, i32, i32, [Option<i32>; 12], Option<String>, Option<i32>, i32, i64, Option<String>, [i32; 3], [i32; 4]);
         let rows: Vec<Row> = self
             .world
             .conn
             .prepare_cached(
                 "SELECT pl.person_id, p.club_id, COALESCE(pl.current_ability, 1), COALESCE(pl.potential_ability, 0),
-                        COALESCE(pl.pos_goalkeeper, 1),
-                        MAX(COALESCE(pl.pos_sweeper, 1), COALESCE(pl.pos_defender, 1), COALESCE(pl.pos_wing_back, 1)),
-                        MAX(COALESCE(pl.pos_defensive_midfielder, 1), COALESCE(pl.pos_midfielder, 1), COALESCE(pl.pos_attacking_midfielder, 1)),
-                        COALESCE(pl.pos_attacker, 1),
+                        pl.pos_goalkeeper, pl.pos_sweeper, pl.pos_defender, pl.pos_defensive_midfielder,
+                        pl.pos_midfielder, pl.pos_attacking_midfielder, pl.pos_attacker, pl.pos_wing_back,
+                        pl.pos_right_side, pl.pos_left_side, pl.pos_central, pl.pos_free_role,
                         p.birth_date, p.birth_year, COALESCE(pl.current_reputation, 0), COALESCE(p.wage, 0), p.contract_expires,
                         COALESCE(c.reputation, 0), COALESCE(k.reputation, 5), COALESCE(pl.world_reputation, 0), COALESCE(p.ambition, 10), COALESCE(p.loyalty, 10),
                         COALESCE(cn.continent_id, -1), COALESCE(p.nation_id, -1)
@@ -466,19 +481,23 @@ impl Game {
                  ORDER BY pl.person_id",
             )?
             .query_map([], |r| {
+                let mut pos = [None; 12];
+                for (i, v) in pos.iter_mut().enumerate() {
+                    *v = r.get(4 + i)?;
+                }
                 Ok((
                     r.get(0)?,
                     r.get(1)?,
                     r.get(2)?,
                     r.get(3)?,
-                    [r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?],
-                    r.get(8)?,
-                    r.get(9)?,
-                    r.get(10)?,
-                    r.get(11)?,
-                    r.get(12)?,
-                    [r.get(13)?, r.get(14)?, r.get(15)?],
-                    [r.get(16)?, r.get(17)?, r.get(18)?, r.get(19)?],
+                    pos,
+                    r.get(16)?,
+                    r.get(17)?,
+                    r.get(18)?,
+                    r.get(19)?,
+                    r.get(20)?,
+                    [r.get(21)?, r.get(22)?, r.get(23)?],
+                    [r.get(24)?, r.get(25)?, r.get(26)?, r.get(27)?],
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -516,7 +535,8 @@ impl Game {
                     club,
                     ca,
                     pa,
-                    role: role_of(pos[0], pos[1], pos[2], pos[3]),
+                    role: role_of_positions(&pos),
+                    pos,
                     age: age_on(birth.as_deref(), birth_year, &today),
                     rep,
                     wage,
@@ -702,7 +722,7 @@ impl Game {
         )?;
         // Os planos contam com todos (os emprestados ao clube também ocupam um lugar); as listas não
         let all: Vec<&Listing> = market.squad(club).collect();
-        let spare = out_of_plans(&all);
+        let spare = out_of_plans(&all, &self.world.coach_roles(club)?);
         let core = core_value(all.iter().copied());
         let ctx = self.sell_context(club, bonus)?;
         let star = |l: &Listing| l.value() as f64 >= STAR_SHARE * core;
@@ -893,13 +913,32 @@ impl Game {
         Ok(self.world.conn.prepare_cached("SELECT person_id FROM loans")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Como um clube está: saldo, folha, contagens e titulares mais fracos por papel.
+    /// As funções da formação do treinador do clube, da mais fraca para a mais forte: a sigla e o CA
+    /// de quem ele lá punha (sem contar `leaving`), ou `EMPTY_GAP` abaixo do `level` se não há
+    /// ninguém da posição.
+    pub(super) fn formation_gaps(&self, club: i32, level: i32, leaving: Option<i32>) -> Result<Vec<(String, i32)>> {
+        let state = leaving.map(|id| HashMap::from([(id, Availability { injured: true, ..NO_STATE })]));
+        let tactics = self.world.auto_tactics(club, state.as_ref(), None)?;
+        let empty = level - EMPTY_GAP;
+        let mut gaps: Vec<(String, i32)> = tactics
+            .starters
+            .into_iter()
+            .map(|s| {
+                let natural = s.player.filter(|p| p.fit.is_some_and(|f| f >= NATURAL)).and_then(|p| p.current_ability);
+                (s.role, natural.map_or(empty, |ca| ca.max(empty)))
+            })
+            .collect();
+        gaps.sort_by_key(|g| g.1);
+        Ok(gaps)
+    }
+
+    /// Como um clube está: saldo, folha, contagens por papel e nível.
     fn buyer(&self, club: i32, rep: i32, kind: SeasonKind, market: &Market) -> Result<Buyer> {
         let cash: i64 =
             self.world.conn.prepare_cached("SELECT COALESCE(cash, 0) FROM clubs WHERE id = ?")?.query_row([club], |r| r.get(0))?;
         let bill: i64 = market.squad(club).map(|l| l.wage).sum();
         let base = self.club_base(club)?;
-        let (squad, count, weakest, level) = market.shape(club);
+        let (squad, count, level) = market.shape(club);
         let (continent, nation) = self.club_place(club)?;
         Ok(Buyer {
             rep,
@@ -910,7 +949,6 @@ impl Game {
             wage_room: self.wage_cap(club)? + cash.max(0) as f64 * CASH_WAGES / 52.0 - bill as f64,
             squad,
             count,
-            weakest,
             level,
             continent,
             nation,
@@ -1123,17 +1161,26 @@ impl Game {
         } else {
             (1.0, b.budget, b.wage_room)
         };
-        // A posição: a que tem menos jogadores do que o mínimo ou, senão, o titular mais fraco
-        // (na bombástica, o titular mais fraco mesmo sem precisar)
-        let short = (0..ROLES).filter(|&r| b.count[r] < MIN_ROLE[r]).max_by_key(|&r| MIN_ROLE[r] - b.count[r]);
-        let weak = (0..ROLES).filter(|&r| splurge || b.weakest[r] < b.level - WEAK_STARTER).min_by_key(|&r| b.weakest[r]);
-        let Some(role) = (if splurge { weak } else { short.or(weak) }) else { return Ok(None) };
+        // A função da formação do treinador: uma do papel com menos jogadores do que o mínimo ou,
+        // senão, uma com um titular fraco (na bombástica, uma das mais fracas mesmo sem precisar)
+        let short = if splurge { None } else { (0..ROLES).filter(|&r| b.count[r] < MIN_ROLE[r]).max_by_key(|&r| MIN_ROLE[r] - b.count[r]) };
+        let mut gaps = self.formation_gaps(club, b.level, None)?;
+        gaps.retain(|(slot, ca)| match short {
+            Some(r) => sector(slot) == r,
+            None => splurge || *ca < b.level - WEAK_STARTER,
+        });
+        gaps.truncate(GAPS);
+        // Reforçar um titular, sem falta de jogadores no papel, não é para todos os dias
+        if gaps.is_empty() || (!splurge && !winter && short.is_none() && uniform(rng) >= SUMMER_UPGRADE) {
+            return Ok(None);
+        }
+        let (slot, current) = gaps.swap_remove((rng.next_u64() % gaps.len() as u64) as usize);
         let floor = if splurge {
-            b.weakest[role].max(b.level) + 5
-        } else if short == Some(role) {
+            current.max(b.level) + 5
+        } else if short.is_some() {
             b.level - 20
         } else {
-            b.weakest[role] + 5
+            current + 5
         };
         let ceiling = b.level + if splurge { SPLURGE_CEILING } else { 30 };
         let mut candidates: Vec<(&Listing, i64, i64, f64)> = Vec::new();
@@ -1141,15 +1188,22 @@ impl Game {
         let mut cores: HashMap<i32, f64> = HashMap::new();
         // A janela e o saldo de cada clube que vende (uma consulta por clube)
         let mut sellers: HashMap<i32, (bool, u8)> = HashMap::new();
-        for &i in &market.by_role[role] {
+        // Os favoritos do treinador primeiro; depois todos, do melhor para o pior
+        let taste = self.coach_taste(club)?;
+        let friends: Vec<usize> = taste.friends.iter().filter_map(|id| market.by_id.get(id).copied()).collect();
+        for (n, &i) in friends.iter().chain(&market.by_ca).enumerate() {
+            let friend = n < friends.len();
             let l = &market.listings[i];
-            if l.ca > ceiling {
+            if l.ca > ceiling || (!friend && friends.contains(&i)) {
                 continue;
             }
             if l.ca < floor {
+                if friend {
+                    continue;
+                }
                 break;
             }
-            if !(17..=31).contains(&l.age) {
+            if !(17..=31).contains(&l.age) || fit_for_role(&l.pos, &slot) < NATURAL {
                 continue;
             }
             if l.club == Some(club)
@@ -1164,7 +1218,8 @@ impl Game {
                 continue;
             }
             let fan = fans.get(&l.id).copied();
-            if fan == Some(false) {
+            // Nem para o clube nem para o treinador que detesta
+            if fan == Some(false) || taste.hated_by.contains(&l.id) {
                 continue;
             }
             // Vem de um clube muito maior? Não quer descer (o ambicioso ainda menos), a não ser
@@ -1224,7 +1279,7 @@ impl Game {
                         recent: false,
                         rival: market.is_rival(club, seller),
                         // Sem gente na posição: vende na mesma, mas não com a janela a fechar
-                        short: market.role_count(seller, role) <= MIN_ROLE[role] && little_time,
+                        short: market.role_count(seller, l.role) <= MIN_ROLE[l.role] && little_time,
                         debt,
                     };
                     let (price, chance) = willingness::sale_terms(&sale);
@@ -1256,7 +1311,7 @@ impl Game {
             }
             // Em janeiro compra-se por necessidade (falta de jogadores na posição); reforçar um
             // titular e os negócios grandes são raros
-            if winter && short != Some(role) {
+            if winter && short.is_none() {
                 chance *= WINTER_UPGRADE;
                 if fee >= WINTER_BIG_FEE {
                     chance *= WINTER_BIG_CHANCE;
@@ -1283,8 +1338,16 @@ impl Game {
             return Ok(None);
         }
         // Os 5 melhores por CA (os da lista de transferências com 5 de vantagem), um deles ao acaso
-        let score = |l: &Listing| l.ca + if market.listed.contains(&l.id) { LISTED_EDGE } else { 0 };
-        candidates.sort_by(|x, y| score(y.0).cmp(&score(x.0)).then(x.1.cmp(&y.1)).then(x.0.id.cmp(&y.0.id)));
+        // e com a dos favoritos do treinador e de quem se parece com o modelo dele para a posição
+        let model = self.model_for(&taste, &slot)?;
+        let mut score: HashMap<i32, i32> = HashMap::new();
+        for (l, ..) in &candidates {
+            let listed = if market.listed.contains(&l.id) { LISTED_EDGE } else { 0 };
+            let friend = if taste.friends.contains(&l.id) { FRIEND_EDGE } else { 0 };
+            let like = model.as_ref().map_or(Ok(0), |m| self.model_edge(m, l.id))?;
+            score.insert(l.id, l.ca + listed + friend + like);
+        }
+        candidates.sort_by(|x, y| score[&y.0.id].cmp(&score[&x.0.id]).then(x.1.cmp(&y.1)).then(x.0.id.cmp(&y.0.id)));
         candidates.truncate(5);
         // A bombástica vai a um dos 3 melhores (sempre o melhor dava o mesmo negócio em todos os saves)
         let at = (rng.next_u64() % candidates.len().min(if splurge { 3 } else { 5 }) as u64) as usize;
@@ -1343,7 +1406,7 @@ impl Game {
             return Ok(None);
         }
         let core = core_value(mine.iter().copied());
-        let spare = out_of_plans(&mine);
+        let spare = out_of_plans(&mine, &self.world.coach_roles(club)?);
         let youth: Vec<&Listing> = mine
             .iter()
             .filter(|l| {
@@ -1391,7 +1454,7 @@ impl Game {
             if !window_open(kind, &md) {
                 continue;
             }
-            let (squad, count, _, level) = market.shape(b);
+            let (squad, count, level) = market.shape(b);
             if squad < 28 && player.ca + 10 >= level && count[player.role] < MIN_ROLE[player.role] + 3 {
                 // O jogador aceita? Sai do banco para jogar, mas não desce demais (4.0, item 20)
                 let weight = super::city::nation_weight(&market.nations, player.nation, b_nation.unwrap_or(0));
@@ -1810,35 +1873,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn out_of_plans_after_the_best_of_each_position() {
-        // 3 guarda-redes e 8 médios, pelo CA: o 3.º guarda-redes e o 7.º e 8.º médios estão fora
-        let mk = |id: i32, role: usize, ca: i32| Listing {
-            id,
-            club: Some(1),
-            ca,
-            pa: ca,
-            role,
-            age: 22,
-            rep: 0,
-            wage: 0,
-            years_left: 2.0,
-            club_rep: 0,
-            league_rep: 10,
-            fame: 0,
-            ambition: 10.0,
-            loyalty: 10.0,
-            continent: 0,
-            nation: 0,
-            recent: false,
+    fn plans_follow_the_formation() {
+        // As notas de posição: D = 2, M = 4, AL = 7; os lados direita = 8 e centro = 10
+        let mk = |id: i32, ca: i32, positions: &[usize]| {
+            let mut pos = [Some(1); 12];
+            positions.iter().for_each(|&p| pos[p] = Some(20));
+            Listing {
+                id,
+                club: Some(1),
+                ca,
+                pa: ca,
+                role: role_of_positions(&pos),
+                pos,
+                age: 22,
+                rep: 0,
+                wage: 0,
+                years_left: 2.0,
+                club_rep: 0,
+                league_rep: 10,
+                fame: 0,
+                ambition: 10.0,
+                loyalty: 10.0,
+                continent: 0,
+                nation: 0,
+                recent: false,
+            }
         };
-        let mut v: Vec<Listing> = (0..3).map(|i| mk(i, 0, 150 - i)).collect();
-        v.extend((0..8).map(|i| mk(10 + i, 2, 160 - i)));
-        v.sort_by_key(|l| std::cmp::Reverse(l.ca));
+        // 3 goleiros, 4 laterais-direitos (o 2.º também é ala) e 6 zagueiros, do melhor para o pior
+        let mut v: Vec<Listing> = (0..3).map(|i| mk(i, 150 - i, &[0])).collect();
+        v.extend((10..14).map(|i| mk(i, 150 - i, if i == 11 { &[2, 7, 8] } else { &[2, 8] })));
+        v.extend((20..26).map(|i| mk(i, 150 - i, &[2, 10])));
         let refs: Vec<&Listing> = v.iter().collect();
-        let out = out_of_plans(&refs);
-        let mut ids: Vec<i32> = out.into_iter().collect();
-        ids.sort_unstable();
-        assert_eq!(ids, vec![2, 16, 17]);
+        let out = |formation: &str| {
+            let roles: Vec<String> = formation.split(',').map(String::from).collect();
+            let mut ids: Vec<i32> = out_of_plans(&refs, &roles).into_iter().collect();
+            ids.sort_unstable();
+            ids
+        };
+        // 4-4-2: 2 goleiros, 2 laterais e 3 zagueiros; com 3 zagueiros ficam 5 e só o que faz a ala
+        assert_eq!(out("GR,D D,D C,D C,D E,M D,M C,M C,M E,A C,A C"), vec![2, 12, 13, 23, 24, 25]);
+        assert_eq!(out("GR,D C,D C,D C,AL D,AL E,M C,M C,M C,A C,A C"), vec![2, 10, 12, 13, 25]);
     }
 
     #[test]
@@ -1969,6 +2043,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// O clube procura as funções da formação do treinador (o 4-3-3 pede pontas, o 5-3-2 pede
+    /// alas) e contrata quem joga naturalmente numa delas.
+    #[test]
+    fn clubs_buy_for_the_formation_of_the_coach() {
+        let dir = crate::TempDir::new(format!("nextcm-formacao-{}", std::process::id()));
+        let Some(mut g) = summer_game(&dir, "2025-07-10") else { return };
+        let market = Market::new(g.market_index().unwrap());
+        // Um clube com treinador e dinheiro
+        let (club, rep, division): (i32, i32, Option<i32>) = g
+            .world
+            .conn
+            .query_row(
+                "SELECT c.id, c.reputation, c.division_id FROM clubs c JOIN people p ON p.club_id = c.id AND p.club_job = 5
+                 WHERE c.reputation BETWEEN 7000 AND 9000 AND c.id <> 7568 ORDER BY c.cash DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        let level = market.shape(club).2;
+        for (formation, wanted, other) in [(2, "AL E", "A E"), (4, "A E", "AL E")] {
+            g.world
+                .conn
+                .execute(
+                    "UPDATE non_players SET preferred_formation = ? WHERE person_id = (SELECT id FROM people WHERE club_id = ? AND club_job = 5)",
+                    [formation, club],
+                )
+                .unwrap();
+            let gaps = g.formation_gaps(club, level, None).unwrap();
+            assert_eq!(gaps.len(), 11);
+            assert!(gaps.windows(2).all(|w| w[0].1 <= w[1].1), "da mais fraca para a mais forte");
+            assert!(gaps.iter().any(|s| s.0 == wanted) && !gaps.iter().any(|s| s.0 == other), "{gaps:?}");
+        }
+        // Sem ponta esquerda natural, compra um (ou para outra das funções fracas)
+        g.world.conn.execute("UPDATE clubs SET cash = 500000000 WHERE id = ?", [club]).unwrap();
+        g.world
+            .conn
+            .execute("UPDATE players SET pos_left_side = 1 WHERE person_id IN (SELECT id FROM people WHERE club_id = ?)", [club])
+            .unwrap();
+        let gaps = g.formation_gaps(club, level, None).unwrap();
+        assert!(gaps[..GAPS].iter().any(|s| s.0 == "A E" && s.1 == level - EMPTY_GAP), "{gaps:?}");
+        let kind = g.club_kind(division);
+        let deal = (0..200).find_map(|seed| {
+            let mut rng = crate::engine::match_rng(seed, 1);
+            g.ai_buy(club, rep, kind, &market, &HashSet::new(), &mut HashMap::new(), &mut rng).unwrap()
+        });
+        let bought = &market.listings[market.by_id[&deal.expect("não comprou").person_id]];
+        assert!(gaps.iter().any(|s| fit_for_role(&bought.pos, &s.0) >= NATURAL), "{:?} {gaps:?}", bought.pos);
+        drop(g);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn all_transfers(g: &Game) -> Vec<(String, i32, Option<i32>, Option<i32>, i64, String)> {
         g.world
             .conn
@@ -2035,7 +2160,7 @@ mod tests {
         let (mut listed_now, mut starters) = (0, 0);
         for &c in &clubs {
             let all: Vec<&Listing> = fresh_market.squad(c).collect();
-            let spare = out_of_plans(&all);
+            let spare = out_of_plans(&all, &g.world.coach_roles(c).unwrap());
             let core = core_value(all.iter().copied());
             let ctx = g.sell_context(c, &bonus).unwrap();
             for (rank, l) in all.iter().copied().enumerate() {

@@ -8,6 +8,7 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::coach_style::CoachStyle;
 use crate::search::position_label;
 use crate::{Error, Result, World};
 
@@ -122,6 +123,9 @@ fn role_label(pos: usize, side: usize) -> String {
     };
     format!("{p} {s}")
 }
+
+/// A partir desta nota a função é natural para o jogador; abaixo, rende metade.
+pub(crate) const NATURAL: i32 = 15;
 
 /// Nota (1–20) de quem tem estas notas de posição numa função ("D C", "GR", "MA E"...):
 /// a menor entre a posição e o lado, como na escolha da equipa.
@@ -564,7 +568,7 @@ impl ClubTactics {
     }
 }
 
-const NO_STATE: Availability = Availability { condition: 100, morale: 12, injured: false, suspended: false, reserve: false };
+pub(crate) const NO_STATE: Availability = Availability { condition: 100, morale: 12, injured: false, suspended: false, reserve: false };
 
 /// Abaixo disto o adjunto só põe o jogador se não houver outro. Um jogo tira no máximo
 /// ~31%, então um só jogo nunca tira ninguém do onze: só a sequência de jogos seguidos.
@@ -595,8 +599,8 @@ impl Candidate {
     /// houver outro; acima disso a condição não conta, para o onze não mudar a cada jogo.
     fn score(&self, slot: Slot) -> i64 {
         let fit = self.fit(slot);
-        // Fora da posição (nota < 15) vale metade; sem divisão inteira, para a nota 1 não zerar
-        let factor = if fit >= 15 { 2 * fit } else { fit } as i64;
+        // Fora da posição (nota < `NATURAL`) vale metade; sem divisão inteira, para a nota 1 não zerar
+        let factor = if fit >= NATURAL { 2 * fit } else { fit } as i64;
         let tired = if self.state.condition < MIN_CONDITION { 4 } else { 1 };
         self.ca as i64 * factor / tired
     }
@@ -633,11 +637,25 @@ fn position_order(pos: &[Option<i32>; 12]) -> i32 {
 /// Plantel e treinador de um clube.
 struct Squad {
     club_name: String,
-    coach: Option<(i32, String, Option<i32>)>,
+    coach: Option<(i32, String, CoachStyle)>,
     pool: Vec<Candidate>,
 }
 
 impl World {
+    /// As funções da formação preferida do treinador de um clube ("GR", "D D"...).
+    pub(crate) fn coach_roles(&self, club: i32) -> Result<Vec<String>> {
+        let formation: Option<Option<i32>> = self
+            .conn
+            .prepare_cached(
+                "SELECT np.preferred_formation FROM people p JOIN non_players np ON np.person_id = p.id
+                 WHERE p.club_id = ? AND p.club_job = 5 LIMIT 1",
+            )?
+            .query_row([club], |r| r.get(0))
+            .optional()?;
+        let style = CoachStyle { formation: formation.flatten(), ..Default::default() };
+        Ok(slots(style.formation_index()).iter().map(|&(pos, side, ..)| role_label(pos, side)).collect())
+    }
+
     fn squad(&self, id: i32, state: Option<&SquadState>) -> Result<Squad> {
         let (club_name, is_national): (String, bool) = self
             .conn
@@ -647,15 +665,16 @@ impl World {
             .ok_or_else(|| Error::NotFound(format!("clube {id}")))?;
         let (link, job) = if is_national { ("p.national_team_id", "p.national_team_job") } else { ("p.club_id", "p.club_job") };
 
-        // Treinador principal (cargo 5) e a formação preferida dele
-        let coach: Option<(i32, String, Option<i32>)> = self
+        // Treinador principal (cargo 5) e o estilo dele
+        let coach: Option<(i32, String, CoachStyle)> = self
             .conn
             .prepare_cached(&format!(
-                "SELECT p.id, p.display_name, np.preferred_formation FROM people p
+                "SELECT p.id, p.display_name, np.preferred_formation, np.attacking, np.directness, np.pressing, np.offside,
+                        np.marking, np.coaching_technique FROM people p
                  LEFT JOIN non_players np ON np.person_id = p.id
                  WHERE {link} = ? AND {job} = 5 LIMIT 1"
             ))?
-            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, CoachStyle::from_row(r)?)))
             .optional()?;
 
         let mut stmt = self.conn.prepare_cached(&format!(
@@ -692,29 +711,32 @@ impl World {
 
     /// Táctica do clube na enciclopédia (sem jogo em curso): o adjunto escolhe.
     pub fn get_club_tactics(&self, id: i32) -> Result<ClubTactics> {
-        self.auto_tactics(id, None, Instructions::default())
+        self.auto_tactics(id, None, None)
     }
 
-    /// O adjunto escolhe: formação preferida do treinador e o melhor onze disponível.
-    pub fn auto_tactics(&self, id: i32, state: Option<&SquadState>, instructions: Instructions) -> Result<ClubTactics> {
+    /// A equipa do treinador do clube: a formação preferida dele, o melhor onze disponível e, sem
+    /// `instructions`, as do estilo dele.
+    pub fn auto_tactics(&self, id: i32, state: Option<&SquadState>, instructions: Option<Instructions>) -> Result<ClubTactics> {
         self.assistant_pick(id, state, instructions, None)
     }
 
     /// "Adjunto escolhe a equipa" do treinador: o adjunto escolhe os onze e o banco, mas na
     /// formação, nas posições do campo e com as setas e instruções da táctica actual.
     pub fn assistant_tactics(&self, id: i32, state: Option<&SquadState>, sel: &Selection) -> Result<ClubTactics> {
-        Ok(self.assistant_pick(id, state, sel.instructions, Some(sel))?.with_orders(Some(sel)))
+        Ok(self.assistant_pick(id, state, Some(sel.instructions), Some(sel))?.with_orders(Some(sel)))
     }
 
     fn assistant_pick(
         &self,
         id: i32,
         state: Option<&SquadState>,
-        instructions: Instructions,
+        instructions: Option<Instructions>,
         sel: Option<&Selection>,
     ) -> Result<ClubTactics> {
         let Squad { club_name, coach, pool } = self.squad(id, state)?;
-        let preferred = || coach.as_ref().and_then(|c| c.2).filter(|f| (1..FORMATIONS.len() as i32).contains(f)).unwrap_or(3) as usize;
+        let style = coach.as_ref().map(|c| c.2).unwrap_or_default();
+        let instructions = instructions.unwrap_or_else(|| style.instructions());
+        let preferred = || style.formation_index();
         let sel = sel.filter(|s| (0..FORMATIONS.len() as i32).contains(&s.formation));
         let formation = sel.map_or_else(preferred, |s| s.formation as usize);
         let (available, unavailable): (Vec<Candidate>, Vec<Candidate>) = pool.into_iter().partition(|c| c.state.can_play());

@@ -2,6 +2,7 @@
 import type { CareerEntry } from "./CareerEntry";
 import type { CareerMark } from "./CareerMark";
 import type { ClubRef } from "./ClubRef";
+import type { CoachSpell } from "./CoachSpell";
 import type { HonourLine } from "./HonourLine";
 import type { InjuryLine } from "./InjuryLine";
 import type { Knowledge } from "./Knowledge";
@@ -25,6 +26,10 @@ nationalTeamId: number | null, secondNationalTeamId: number | null, internationa
  * Jogos e gols pela sub-21 (de `intl_apps`, só no jogo).
  */
 u21Apps: number, u21Goals: number, club: ClubRef | null, job: string | null, clubJoined: string | null, contractExpires: string | null, wage: number | null, player: PlayerDetails | null, staff: StaffDetails | null, career: Array<CareerEntry>, 
+/**
+ * Num jogo em curso: as passagens de alguém do staff, da mais recente à mais antiga.
+ */
+spells: Array<CoachSpell>, 
 /**
  * Num jogo em curso: a carreira por época com as estatísticas (as épocas jogadas no jogo
  * e, antes, as do patch só com jogos e golos), da mais recente à mais antiga.
