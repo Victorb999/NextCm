@@ -75,7 +75,7 @@ function Row({ label, children }: { label: ReactNode; children: ReactNode }) {
 function Analysis({ view, a }: { view: LiveView; a: MatchAnalysis }) {
   const [home, away] = [view.home.club.shortName, view.away.club.shortName]
   const fav = (side: number) => (a.favourite === side ? ' (Fav.)' : '')
-  const last = a.preview.lastMeeting
+  const last = a.preview.meetings[a.preview.meetings.length - 1]
   const milestones = (side: 0 | 1, club: string) => (
     <Panel title={`Marcos · ${club}`} className="min-w-0 flex-1">
       <div className="cm-zebra py-1">

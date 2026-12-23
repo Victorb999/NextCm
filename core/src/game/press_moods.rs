@@ -225,15 +225,16 @@ impl Game {
                 format!(
                     "Os jornais dizem que o clube vai contratar {target}. {name} quer saber se vai perder o lugar. Responda até {until}."
                 ),
-                vec![action("deny", "Desmentir"), action("confirm", "Confirmar")],
+                vec![action("nocomment", "Sem Comentários"), action("deny", "Desmentir"), action("confirm", "Confirmar")],
             ),
             "denied" => (format!("Desmentiu o interesse em {target}: {name} ficou mais tranquilo."), Vec::new()),
             "confirmed" => (format!("Confirmou o interesse em {target}: {name} continua preocupado."), Vec::new()),
+            "nocomment" => (format!("Não comentou o interesse em {target}: {name} continua preocupado."), Vec::new()),
             _ => (format!("Não respondeu a {name} sobre os rumores de {target}."), Vec::new()),
         })
     }
 
-    /// Desmentir tira a preocupação (e fica a palavra dada); confirmar mantém-na.
+    /// Desmentir tira a preocupação (e fica a palavra dada); confirmar ou não comentar mantém-na.
     pub(super) fn answer_worry(&mut self, o: &Offer, key: &str) -> Result<OfferView> {
         let here: bool = self
             .world
@@ -253,6 +254,7 @@ impl Game {
                 self.set_status(o.id, "denied", None)?;
             }
             ("asked", "confirm") => self.set_status(o.id, "confirmed", None)?,
+            ("asked", "nocomment") => self.set_status(o.id, "nocomment", None)?,
             _ => return Err(Error::Invalid("Essa mensagem não aceita mais essa resposta.".into())),
         }
         self.unsaved = true;
@@ -642,7 +644,11 @@ mod tests {
         assert!(has(&g, s.id, "replacement"));
         let offer = fresh.iter().find_map(|n| n.offer_id).expect("mensagem com os botões");
         let view = g.offer_view(offer).unwrap();
-        assert_eq!(view.actions.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["deny", "confirm"]);
+        assert_eq!(view.actions.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["nocomment", "deny", "confirm"]);
+        // Sem comentários: a preocupação fica, sem a palavra dada, e a mensagem fecha
+        g.answer_offer(offer, "nocomment", None).unwrap();
+        assert!(has(&g, s.id, "replacement") && g.offer_view(offer).unwrap().actions.is_empty());
+        sql(&g, "UPDATE offers SET status = 'asked' WHERE id = ?", &[&offer]);
         g.answer_offer(offer, "deny", None).unwrap();
         assert!(!has(&g, s.id, "replacement"));
 

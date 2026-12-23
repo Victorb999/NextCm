@@ -10,6 +10,7 @@ import { longDate, matchDate, pensText, shortDate } from '../format'
 import { useGame } from '../game'
 import { useNav } from '../nav'
 import MatchHistory from './match/MatchHistory'
+import { Meetings, ProgressChart } from './MatchRecord'
 import { Empty, Link, PanelTitle } from './Screen'
 
 // Listas de jogos, o calendário do clube e o Próximo/Último Jogo, no estilo das telas do CM.
@@ -222,6 +223,8 @@ export function MatchInfo({
   const nav = useNav()
   const [index, setIndex] = useState(start)
   const [preview, setPreview] = useState<MatchPreview | null>(null)
+  // A ficha do jogo, ou uma das telas do CM: Progresso (na liga) e Confrontos (entre os dois)
+  const [view, setView] = useState<'info' | 'progress' | 'meetings'>('info')
   const fixture = fixtures[index]
 
   useEffect(() => {
@@ -250,12 +253,35 @@ export function MatchInfo({
             </span>
           </>
         }
+        right={
+          !played(fixture) && (
+            <>
+              <button className="cm-purple h-6 w-28" disabled={view === 'info'} onClick={() => setView('info')}>
+                Ficha
+              </button>
+              <button className="cm-purple h-6 w-28" disabled={view === 'progress'} onClick={() => setView('progress')}>
+                Progresso
+              </button>
+              <button className="cm-purple h-6 w-28" disabled={view === 'meetings'} onClick={() => setView('meetings')}>
+                Confrontos
+              </button>
+            </>
+          )
+        }
       />
       {/* Um jogo já disputado: a partida inteira, como no CM */}
       {played(fixture) ? (
         <div className="flex min-h-0 flex-1 flex-col p-2">
           <MatchHistory id={fixture.id} />
         </div>
+      ) : p && view === 'progress' ? (
+        p.progress ? (
+          <ProgressChart progress={p.progress} clubId={clubId} fixture={fixture} />
+        ) : (
+          <Empty>Sem classificação: a competição ainda não começou ou este jogo é de mata-mata ou amistoso.</Empty>
+        )
+      ) : p && view === 'meetings' ? (
+        <Meetings meetings={p.meetings} table={p.meetingsTable} clubId={clubId} />
       ) : (
         <MatchPreviewRows fixture={fixture} clubId={clubId} preview={p} />
       )}
@@ -269,7 +295,7 @@ function MatchPreviewRows({ fixture, clubId, preview: p }: { fixture: Fixture; c
   const home = fixture.home.id === clubId
   const us = home ? fixture.home : fixture.away
   const them = home ? fixture.away : fixture.home
-  const last = p?.lastMeeting
+  const last = p?.meetings[p.meetings.length - 1]
   return (
     <>
       <div className="shrink-0 py-2 text-center font-title text-[22px] font-bold text-cm-yellow">
@@ -292,8 +318,8 @@ function MatchPreviewRows({ fixture, clubId, preview: p }: { fixture: Fixture; c
           </InfoRow>
           <InfoRow label="Último Confronto">
             {last
-              ? `${last.home.shortName} ${last.homeGoals}-${last.awayGoals} ${last.away.shortName}, ${last.competition} ${shortDate(last.date)}`
-              : 'Nenhum nesta temporada'}
+              ? `${last.home.shortName} ${last.homeGoals}-${last.awayGoals} ${last.away.shortName}, ${last.competition} ${matchDate(last.date)}`
+              : 'Nenhum neste jogo salvo'}
           </InfoRow>
           {p?.odds && (
             <InfoRow label="Odds">

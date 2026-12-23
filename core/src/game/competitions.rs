@@ -1450,6 +1450,37 @@ impl Game {
         out
     }
 
+    /// A posição dos dois clubes de uma partida ao fim de cada rodada da fase (ou do grupo). Uma
+    /// rodada entra com metade dos jogos feitos; a última conta tudo o que já se jogou, por isso
+    /// acaba na posição de hoje mesmo com jogos adiados ou antecipados.
+    pub(super) fn league_progress(&self, m: &Match) -> Option<super::LeagueProgress> {
+        if m.tie.is_some() || m.competition_id == super::friendlies::CLUB_FRIENDLY {
+            return None;
+        }
+        let year = regulation::season_of(m.competition_id, &m.date);
+        let (ms, clubs) = self.stage_games(m.competition_id, year, m.stage as usize, m.group);
+        if ms.iter().all(|o| o.result.is_none()) {
+            return None;
+        }
+        let rounds = ms.iter().map(|o| o.round).max().unwrap_or(0);
+        let half_played = |r: i32| {
+            let games = ms.iter().filter(|o| o.round == r);
+            let (all, done) = games.fold((0, 0), |(a, d), o| (a + 1, d + o.result.is_some() as i32));
+            done * 2 >= all && all > 0
+        };
+        let last = (1..=rounds).filter(|&r| half_played(r)).max().unwrap_or(1);
+        let place = |table: &[StandingRow], club: i32| table.iter().find(|r| r.club.id == club).map_or(0, |r| r.position);
+        let (mut home, mut away) = (Vec::new(), Vec::new());
+        let mut table = Vec::new();
+        for r in 1..=last {
+            let until: Vec<Match> = ms.iter().filter(|o| r == last || o.round <= r).cloned().collect();
+            table = league::standings(&until, &clubs);
+            home.push(place(&table, m.home_id));
+            away.push(place(&table, m.away_id));
+        }
+        Some(super::LeagueProgress { rounds, home, away, table })
+    }
+
     /// A tabela onde o clube joga uma partida (pontos corridos ou o grupo dele), para as notícias.
     pub(super) fn table_for(&self, m: &Match) -> Vec<StandingRow> {
         if m.tie.is_some() {

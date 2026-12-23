@@ -763,8 +763,12 @@ pub struct MatchPreview {
     /// Estádio e cidade do clube da casa.
     pub venue: Option<String>,
     pub city: Option<String>,
-    /// Último jogo entre os dois nesta save (o mais recente).
-    pub last_meeting: Option<Fixture>,
+    /// Todos os jogos entre os dois neste save, do mais antigo para o mais recente.
+    pub meetings: Vec<Fixture>,
+    /// J V E D M S P de cada um nesses jogos (vazio sem confrontos).
+    pub meetings_table: Vec<StandingRow>,
+    /// O percurso dos dois na liga ou no grupo desta partida (nenhum nas eliminatórias).
+    pub progress: Option<LeagueProgress>,
     /// Ex.: "Seco, 24°C" (sorteado com a seed e a partida, igual sempre que se abre).
     pub weather: String,
     /// "Normais", "Molhado"...
@@ -774,6 +778,19 @@ pub struct MatchPreview {
     pub away_news: Vec<PlayerNews>,
     /// Odds decimais (casa, empate, fora) antes do jogo; nenhuma nos jogos já jogados.
     pub odds: Option<[f64; 3]>,
+}
+
+/// "Progresso No Campeonato" do CM: a posição de cada um dos dois clubes ao fim de cada rodada.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct LeagueProgress {
+    /// Rodadas da fase.
+    pub rounds: i32,
+    /// A posição do mandante e do visitante, a partir da 1ª rodada; a última é a de hoje.
+    pub home: Vec<i32>,
+    pub away: Vec<i32>,
+    pub table: Vec<StandingRow>,
 }
 
 /// Uma ausência no Próximo Jogo: o jogador (com link) e o motivo.
@@ -3155,7 +3172,7 @@ impl Game {
     pub fn match_preview(&self, fixture_id: i32) -> Result<MatchPreview> {
         let m = self.matches.iter().find(|m| m.id == fixture_id).ok_or_else(|| Error::NotFound(format!("partida {fixture_id}")))?;
         let (venue, city, weather, pitch) = self.venue_and_weather(m)?;
-        let last_meeting = self
+        let mut met: Vec<Match> = self
             .matches
             .iter()
             .filter(|o| {
@@ -3163,8 +3180,11 @@ impl Game {
                     && o.date < m.date
                     && ((o.home_id == m.home_id && o.away_id == m.away_id) || (o.home_id == m.away_id && o.away_id == m.home_id))
             })
-            .max_by(|a, b| a.date.cmp(&b.date))
-            .map(|o| self.fixture(o));
+            .cloned()
+            .collect();
+        met.sort_by(|a, b| a.date.cmp(&b.date).then(a.id.cmp(&b.id)));
+        let meetings_table =
+            if met.is_empty() { Vec::new() } else { league::standings(&met, &[self.club(m.home_id), self.club(m.away_id)]) };
 
         let news = |club: i32| -> Result<Vec<PlayerNews>> {
             let mut out = Vec::new();
@@ -3186,7 +3206,9 @@ impl Game {
             fixture: self.fixture(m),
             venue,
             city,
-            last_meeting,
+            meetings: met.iter().map(|o| self.fixture(o)).collect(),
+            meetings_table,
+            progress: self.league_progress(m),
             weather,
             pitch: pitch.into(),
             home_news: news(m.home_id)?,
@@ -5284,12 +5306,31 @@ mod tests {
         let first = g.club_fixtures(palmeiras)[0].clone();
         let p = g.match_preview(first.id).unwrap();
         assert!(p.venue.is_some() && p.city.is_some());
-        assert!(p.last_meeting.is_none(), "1ª rodada: ainda não se defrontaram");
+        assert!(p.meetings.is_empty() && p.progress.is_none(), "1ª rodada: ainda não se defrontaram");
         assert_eq!(p.weather, g.match_preview(first.id).unwrap().weather, "o tempo não muda ao reabrir");
         let odds = p.odds.expect("jogo por jogar: com odds");
         assert!(odds.iter().all(|o| *o > 1.0), "{odds:?}");
-        // Campo neutro: um estádio grande do país (o Maracanã na Copa do Brasil), não o do mandante
+        // Depois do 1º jogo: o confronto e o progresso aparecem no jogo da volta
         let mut g = g;
+        let i = g.matches.iter().position(|m| m.id == first.id).unwrap();
+        g.matches[i].result = Some((3, 0));
+        let back = g.matches.iter().find(|m| m.home_id == first.away.id && m.away_id == first.home.id).unwrap().id;
+        let p2 = g.match_preview(back).unwrap();
+        assert_eq!(p2.meetings.iter().map(|f| f.id).collect::<Vec<_>>(), [first.id]);
+        let top = &p2.meetings_table[0];
+        assert_eq!((top.club.id, top.played, top.goals_for, top.points), (first.home.id, 1, 3, 3));
+        let pr = p2.progress.expect("a liga já começou");
+        assert_eq!((pr.rounds, pr.table.len()), (38, 20));
+        assert_eq!((pr.away, pr.home), (vec![1], vec![20]), "o visitante da volta venceu por 3-0");
+        // As posições de várias rodadas: a última é a da tabela de hoje
+        for m in g.matches.iter_mut().filter(|m| m.competition_id == first.competition_id && m.round <= 5) {
+            m.result = Some(((m.id % 4) as u8, (m.id % 3) as u8));
+        }
+        let pr = g.match_preview(back).unwrap().progress.unwrap();
+        assert_eq!((pr.home.len(), pr.away.len()), (5, 5));
+        let now = |id: i32| pr.table.iter().find(|r| r.club.id == id).unwrap().position;
+        assert_eq!((pr.home[4], pr.away[4]), (now(first.away.id), now(first.home.id)));
+        // Campo neutro: um estádio grande do país (o Maracanã na Copa do Brasil), não o do mandante
         let i = g.matches.iter().position(|m| m.id == first.id).unwrap();
         g.matches[i].neutral = true;
         g.matches[i].competition_id = 68;
