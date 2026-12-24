@@ -180,7 +180,8 @@ export function LiveScreen({
           // Tácticas pedidas: abrem na primeira paragem depois do pedido
           else if (waiting && shown + 1 > waiting.from && isStoppage(l)) openWaiting(waiting.side)
         },
-        shown === 0 ? 0 : speed.ms,
+        // A disputa de pênaltis nunca corre: dá para ver cada cobrança
+        shown === 0 ? 0 : ['pen', 'penmiss', 'shootout'].includes(lines[shown]?.kind ?? '') ? Math.max(1500, speed.ms) : speed.ms,
       )
       return () => clearTimeout(t)
     }

@@ -4,7 +4,7 @@ type Kick = { side: number | null; kind: string; playerId: number | null }
 
 /**
  * "Marcação de Pênaltis", como no fim do jogo do CM: as cobranças de cada lado, pela ordem,
- * "X marcou" em rosa e "X falhou" em verde. `kicks`: os lances `pen` / `penmiss` (um por cobrança).
+ * "X marcou" em verde e "X falhou" em vermelho. `kicks`: os lances `pen` / `penmiss` (um por cobrança).
  */
 export function ShootoutList({ view, kicks, small }: { view: LiveView; kicks: Kick[]; small?: boolean }) {
   if (kicks.length === 0) return null
@@ -28,7 +28,7 @@ export function ShootoutList({ view, kicks, small }: { view: LiveView; kicks: Ki
               .map((k, i) => (
                 <div
                   key={i}
-                  className={`truncate font-title ${small ? 'text-[15px] leading-5' : 'text-[20px] leading-7'} ${k.kind === 'pen' ? 'text-cm-magenta' : 'text-cm-mint'}`}
+                  className={`truncate font-title ${small ? 'text-[15px] leading-5' : 'text-[20px] leading-7'} ${k.kind === 'pen' ? 'text-[#4ade80]' : 'text-cm-red'}`}
                 >
                   {name(side, k.playerId)} {k.kind === 'pen' ? 'marcou' : 'falhou'}
                 </div>

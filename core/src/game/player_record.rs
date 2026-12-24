@@ -500,10 +500,13 @@ impl Game {
         let conceded = |club: i32, fixture: i32| results.get(&fixture).map_or(0, |&(home, h, a)| if club == home { a } else { h });
         // Por época (a da competição) e clube; dentro, por tipo de competição
         let mut seasons: BTreeMap<(i32, i32), (String, BTreeMap<&'static str, Totals>)> = BTreeMap::new();
+        // O último jogo em cada uma: na mesma época, o clube mais recente vem primeiro
+        let mut last_game: BTreeMap<(i32, i32), &str> = BTreeMap::new();
         for r in &rows {
             let (club, comp) = (r.0, r.1);
             let year = regulation::season_of(comp, &r.2);
             let entry = seasons.entry((year, club)).or_insert_with(|| (regulation::season_label(comp, year), BTreeMap::new()));
+            last_game.insert((year, club), &r.2);
             let t = entry.1.entry(self.comp_kind(comp)).or_default();
             t.add(r.3, r.4, r.5, r.6, r.7, r.8, r.9, r.10, r.11, r.12, r.13);
             t.conceded += conceded(club, r.14);
@@ -512,9 +515,10 @@ impl Game {
         let on_loan: bool =
             self.world.conn.query_row("SELECT COUNT(*) FROM loans WHERE person_id = ?", [p.id], |r| r.get::<_, i64>(0))? > 0;
         let latest = rows.last().map(|r| (regulation::season_of(r.1, &r.2), r.0));
+        let mut seasons: Vec<_> = seasons.into_iter().collect();
+        seasons.sort_by_key(|(key, _)| std::cmp::Reverse((key.0, last_game.get(key).copied())));
         let mut out: Vec<SeasonRecord> = seasons
             .into_iter()
-            .rev()
             .map(|((year, club), (label, kinds))| {
                 let mut total = Totals::default();
                 for t in kinds.values() {
@@ -928,6 +932,21 @@ mod tests {
         g.fill_record(&mut p).unwrap();
         let rows: Vec<_> = p.seasons.iter().map(|s| (s.label.as_str(), s.club.as_ref().unwrap().id, s.on_loan)).collect();
         assert_eq!(rows, [("2026/27", 9783, false), ("2026/27", 8609, true), ("2025/26", 8610, false)]);
+        // Na mesma época, a ordem é a dos jogos e não a do número do clube
+        let comp = g.division_of(9783).unwrap().unwrap();
+        for (fixture, day, club) in [(900_001, "2026-09-01", 9783), (900_002, "2026-10-01", 8609)] {
+            g.world
+                .conn
+                .execute(
+                    "INSERT INTO player_matches (person_id, fixture, date, competition, club, rating, goals, assists, sub)
+                     VALUES (?, ?, ?, ?, ?, 7.0, 0, 0, 0)",
+                    params![youth, fixture, day, comp, club],
+                )
+                .unwrap();
+        }
+        g.fill_record(&mut p).unwrap();
+        let rows: Vec<_> = p.seasons.iter().take(2).map(|s| s.club.as_ref().unwrap().id).collect();
+        assert_eq!(rows, [8609, 9783]);
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);
     }

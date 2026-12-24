@@ -227,7 +227,7 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 90: o tempo de jogo (`game.play_seconds`), nas Informações do Jogo (5.0, item 4).
 /// 91: o que a torcida achou das chegadas e saídas (`fan_moves`), 5.0 item 9.
 /// 92: os jogadores-modelo dos técnicos (`player_models`), do banco.
-pub const SAVE_VERSION: i32 = 92;
+pub const SAVE_VERSION: i32 = 93;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -1777,6 +1777,12 @@ impl Game {
             add_player_models(&world.conn, path)?;
             world.conn.execute("UPDATE game SET version = 92", [])?;
             version = 92;
+        }
+        if version == 92 {
+            // O papel passou a avaliar-se por época: as queixas da regra antiga saem
+            world.conn.execute("DELETE FROM unhappy WHERE reason = 'role'", [])?;
+            world.conn.execute("UPDATE game SET version = 93", [])?;
+            version = 93;
         }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(

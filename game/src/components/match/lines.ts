@@ -31,6 +31,9 @@ export const isStoppage = (l: Line) =>
 /** A frase do golo em si ("GOLO! ..."), a última de cada lance de golo. */
 export const isGoalLine = (l: Line) => l.kind === 'goal' && l.text.startsWith('GOL')
 
+/** " (pen)" ou " (falta)" num gol de bola parada, pelo fim do resumo do lance (`live.rs`). */
+export const goalMark = (summary = '') => (summary.endsWith('De pênalti.') ? ' (pen)' : summary.endsWith('De falta.') ? ' (falta)' : '')
+
 /** O aviso grande na tela: gols, expulsões e lesões, quando o relato chega à frase. */
 export function flashOf(l: Line): { title: string; text: string } | null {
   if (isGoalLine(l)) return { title: 'GOOOL!', text: l.summary ?? l.text }

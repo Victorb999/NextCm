@@ -36,15 +36,17 @@ const LIFESTYLE_PULL: i32 = -160;
 /// Problemas pessoais: probabilidade por segunda-feira (o dobro com profissionalismo até 8).
 const PERSONAL_CHANCE: f64 = 0.0003;
 const PERSONAL_PROFESSIONALISM: i32 = 8;
-/// Merece um papel mais importante: nos últimos jogos, titular em tantos (o ambicioso em menos;
-/// abaixo de [`ROLE_MIN_AMBITION`] nunca), com esta nota média; os jovens só se ambiciosos.
-const ROLE_GAMES: usize = 20;
-const ROLE_STARTS: usize = 18;
-const ROLE_STARTS_AMBITIOUS: usize = 16;
+/// Merece um papel mais importante: avaliado só duas vezes por época (a primeira segunda-feira
+/// de janeiro, pela época que acabou, e a de julho, pela primeira metade). Titular em 2/3 dos
+/// jogos do time (pelo menos [`ROLE_MIN_GAMES`]) com esta nota média; abaixo de
+/// [`ROLE_MIN_AMBITION`] nunca, e os jovens só se ambiciosos, titulares em 3/4 e com nota
+/// [`ROLE_YOUNG_RATING`].
+const ROLE_MIN_GAMES: i64 = 10;
 const ROLE_AMBITIOUS: i32 = 15;
 const ROLE_MIN_AMBITION: i32 = 10;
 const ROLE_YOUNG_AGE: i32 = 21;
 const ROLE_RATING: f64 = 7.3;
+const ROLE_YOUNG_RATING: f64 = 7.5;
 
 /// Uma função abaixo de titular (quem a tem e joga sempre pode achar que merece mais).
 pub(super) fn lesser_role(role: &str) -> bool {
@@ -110,6 +112,8 @@ pub(super) struct MoodContext {
     fines: i64,
     /// Pedidos recusados no elenco.
     refused: i64,
+    /// Na semana em que o papel se avalia: desde quando contam os jogos e quantos o time fez.
+    role_check: Option<(String, i64)>,
 }
 
 impl Game {
@@ -144,7 +148,25 @@ impl Game {
             [date::add_days(&self.date, -LISTEN_DAYS).unwrap_or_default()],
             |r| r.get(0),
         )?;
+        let (year, month_day) = self.date.split_at(4);
+        let since = match &month_day[1..] {
+            d if ("01-01"..="01-07").contains(&d) => year.parse::<i32>().ok().map(|y| format!("{}-01-01", y - 1)),
+            d if ("07-01"..="07-07").contains(&d) => Some(format!("{year}-01-01")),
+            _ => None,
+        };
+        let role_check = match since {
+            Some(since) => {
+                let games = conn.query_row(
+                    &format!("SELECT COUNT(DISTINCT fixture) FROM player_matches WHERE person_id IN ({ids}) AND club = ? AND date >= ?"),
+                    params![club, since],
+                    |r| r.get(0),
+                )?;
+                Some((since, games))
+            }
+            None => None,
+        };
         Ok(MoodContext {
+            role_check,
             coach,
             assistants,
             attraction: self.city_attraction(club)?,
@@ -191,18 +213,29 @@ impl Game {
             // Sem função: fora do onze por posição (o melhor goleiro e os 10 melhores da linha)
             None => !ctx.starters.contains(&p.id),
         };
-        let mut role = false;
-        let ambitious = p.ambition >= ROLE_AMBITIOUS;
-        if lesser && !p.loaned_in && p.ambition >= ROLE_MIN_AMBITION && (ambitious || p.age > ROLE_YOUNG_AGE) {
-            let games: Vec<(bool, f64)> = conn
-                .prepare_cached("SELECT sub, rating FROM player_matches WHERE person_id = ? AND club = ? ORDER BY date DESC LIMIT ?")?
-                .query_map(params![p.id, self.person_club(p.id)?, ROLE_GAMES as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            let starts: Vec<f64> = games.iter().filter(|g| !g.0).map(|g| g.1).collect();
-            let needed = if ambitious { ROLE_STARTS_AMBITIOUS } else { ROLE_STARTS };
-            role = games.len() == ROLE_GAMES && starts.len() >= needed && starts.iter().sum::<f64>() / starts.len() as f64 >= ROLE_RATING;
+        // Fora das duas semanas de avaliação, a queixa fica como está
+        if let Some((since, total)) = &ctx.role_check {
+            let mut role = false;
+            if lesser
+                && !p.loaned_in
+                && *total >= ROLE_MIN_GAMES
+                && p.ambition >= ROLE_MIN_AMBITION
+                && (p.ambition >= ROLE_AMBITIOUS || p.age > ROLE_YOUNG_AGE)
+            {
+                let (starts, rating): (i64, f64) = conn
+                    .prepare_cached(
+                        "SELECT COUNT(*), COALESCE(AVG(rating), 0) FROM player_matches
+                         WHERE person_id = ? AND club = ? AND date >= ? AND sub = 0",
+                    )?
+                    .query_row(params![p.id, self.person_club(p.id)?, since], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                role = if p.age > ROLE_YOUNG_AGE {
+                    3 * starts >= 2 * total && rating >= ROLE_RATING
+                } else {
+                    4 * starts >= 3 * total && rating >= ROLE_YOUNG_RATING
+                };
+            }
+            on.push(("role", role));
         }
-        on.push(("role", role));
         // O salário: bem abaixo dos colegas de CA parecido
         let mut paid = false;
         // Com o contrato assinado há menos de 6 meses (na chegada ou na renovação), ainda não
@@ -427,8 +460,8 @@ mod tests {
         assert!(!has(&g, cheap, "paid"));
         assert!(!has(&g, star, "club_best_position") && has(&g, star, "dislikes_manager"));
 
-        // O papel: com função de rotação e titular em 16 dos últimos 20 jogos, só o ambicioso
-        // se queixa; dar-lhe uma função de titular tira a queixa na hora
+        // O papel: com função de rotação e titular em 2/3 dos jogos da época, queixa-se só na
+        // avaliação (janeiro e julho); dar-lhe uma função de titular tira a queixa na hora
         let sub = g.squad_unhappy(PALMEIRAS).unwrap().into_iter().find(|p| p.rank >= 11 && p.age > 21 && !p.loaned_in).unwrap().id;
         g.set_squad_role(sub, "rotation").unwrap();
         for i in 0..20 {
@@ -437,15 +470,14 @@ mod tests {
                 .execute(
                     "INSERT INTO player_matches (person_id, fixture, date, competition, club, rating, goals, assists, sub)
                      VALUES (?, ?, ?, 1, ?, 7.6, 0, 0, ?)",
-                    params![sub, 900_000 + i, format!("2025-07-{:02}", i + 1), PALMEIRAS, i32::from(i < 4)],
+                    params![sub, 900_000 + i, format!("2026-02-{:02}", i + 1), PALMEIRAS, i32::from(i < 4)],
                 )
                 .unwrap();
         }
-        g.world.conn.execute("UPDATE people SET ambition = 12 WHERE id = ?", [sub]).unwrap();
-        monday(&mut g, "2025-07-28");
-        assert!(!has(&g, sub, "role"), "16 de 20 não chega sem ambição");
         g.world.conn.execute("UPDATE people SET ambition = 16 WHERE id = ?", [sub]).unwrap();
-        monday(&mut g, "2025-08-04");
+        monday(&mut g, "2026-03-02");
+        assert!(!has(&g, sub, "role"), "fora da avaliação não nasce");
+        monday(&mut g, "2026-07-06");
         assert!(has(&g, sub, "role"));
         g.set_squad_role(sub, "important").unwrap();
         assert!(!has(&g, sub, "role"));

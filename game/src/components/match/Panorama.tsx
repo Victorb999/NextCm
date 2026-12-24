@@ -2,7 +2,7 @@ import type { ClubRef } from '../../bindings/ClubRef'
 import type { LiveView } from '../../bindings/LiveView'
 import { initials, longDate } from '../../format'
 import { surname } from '../../tactics'
-import { clubStyle, clubBand, isGoalLine, lineLabel, manOfTheMatch, pensSaid } from './lines'
+import { clubStyle, clubBand, isGoalLine, goalMark, lineLabel, manOfTheMatch, pensSaid } from './lines'
 import type { Line } from './lines'
 import { ShootoutList } from './ShootoutList'
 
@@ -77,7 +77,7 @@ function PitchLines() {
 /** Marcadores de um lado (apelido e minutos), só dos golos que o relato já contou. */
 function Scorers({ view, said, side, small }: { view: LiveView; said: Line[]; side: 0 | 1; small?: boolean }) {
   const team = side === 0 ? view.home : view.away
-  const goals = new Map<string, number[]>()
+  const goals = new Map<string, string[]>()
   // As lesões também, a verde ("Mendoza lesionado 45"), como no CM
   const injuries: [string, number][] = []
   // E as expulsões, a vermelho
@@ -86,7 +86,7 @@ function Scorers({ view, said, side, small }: { view: LiveView; said: Line[]; si
     if (l.side !== side) continue
     const p = [...team.players, ...team.out].find((p) => p.id === l.playerId)
     const name = p ? surname(p.listName) : '?'
-    if (isGoalLine(l)) goals.set(name, [...(goals.get(name) ?? []), l.minute])
+    if (isGoalLine(l)) goals.set(name, [...(goals.get(name) ?? []), `${l.minute}${goalMark(l.summary)}`])
     else if (l.kind === 'injury' && l.last) injuries.push([name, l.minute])
     else if (l.kind === 'red' && l.last) reds.push([name, l.minute])
   }
@@ -136,6 +136,7 @@ export function Panorama({
 }) {
   // Os pênaltis só até onde o relato os contou
   const shootout = pensSaid(said)
+  const kicks = said.filter((l) => (l.kind === 'pen' || l.kind === 'penmiss') && l.last)
   const summary = view.halfTime || (view.finished && (unsaid === 0 || !shootout))
   // Golos ou lesões: o bloco dos acontecimentos em cima
   const anyGoal = said.some((l) => isGoalLine(l) || ((l.kind === 'injury' || l.kind === 'red') && l.last))
@@ -200,7 +201,7 @@ export function Panorama({
               <Scorers view={view} said={said} side={0} />
               <Scorers view={view} said={said} side={1} />
             </div>
-            <ShootoutList view={view} kicks={said.filter((l) => (l.kind === 'pen' || l.kind === 'penmiss') && l.last)} small />
+            <ShootoutList view={view} kicks={kicks} small />
             {motm && (
               <div className="flex min-w-[360px] flex-col items-center rounded-lg bg-black/70 px-8 py-2">
                 <span className="text-[13px] font-bold font-mono uppercase tracking-wider text-cm-yellow">Melhor em Campo</span>
@@ -217,12 +218,12 @@ export function Panorama({
             )}
           </div>
         ) : (
-          // Uma frase nova é um cartão novo (entra com a animação)
-          line && (
-            <div className="m-auto flex w-full justify-center">
-              <LineCard key={said.length} view={view} line={line} />
-            </div>
-          )
+          <div className="m-auto flex w-full flex-col items-center gap-3 py-2">
+            {/* Uma frase nova é um cartão novo (entra com a animação) */}
+            {line && <LineCard key={said.length} view={view} line={line} />}
+            {/* Na disputa, quem já marcou e falhou, cobrança a cobrança */}
+            <ShootoutList view={view} kicks={kicks} small />
+          </div>
         )}
       </div>
       <div className="relative mx-3 mb-2 shrink-0">

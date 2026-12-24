@@ -10,6 +10,7 @@ import MatchLineups from '../MatchLineups'
 import { Empty, Link, Tabs } from '../Screen'
 import { Report, Stats, TeamData, Zones } from './MatchPanes'
 import { ShootoutList } from './ShootoutList'
+import { goalMark } from './lines'
 import type { Line } from './lines'
 
 // Uma partida jogada como o CM a mostra depois (ao clicar num resultado, no Último Jogo do
@@ -44,7 +45,7 @@ function scorers(sheet: MatchSheet, side: 0 | 1): [string, string][] {
       .map((e) => {
         const p = all.find((p) => p.id === e.playerId)
         const name = p ? p.listName.split(', ').reverse().join(' ') : e.text
-        return [name, `${e.minute}`]
+        return [name, `${e.minute}${goalMark(e.text)}`]
       })
   }
   return (side === 0 ? sheet.home : sheet.away)
@@ -73,7 +74,7 @@ function Overview({ sheet }: { sheet: MatchSheet }) {
             {scorers(sheet, side).map(([name, minute], i) => (
               <div key={i} className="flex h-8 items-center gap-3 font-title text-[22px]">
                 <span className="min-w-0 flex-1 truncate text-white">{name}</span>
-                <span className="w-16 shrink-0 text-right font-bold text-cm-yellow">{minute}</span>
+                <span className="shrink-0 text-right font-bold text-cm-yellow">{minute}</span>
               </div>
             ))}
           </div>
