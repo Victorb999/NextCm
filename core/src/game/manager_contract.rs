@@ -218,6 +218,9 @@ impl Game {
             "UPDATE offers SET fee = ?, asked = ?, status = 'countered', answer_on = ?, rounds = rounds + 1 WHERE id = ?",
             params![fee, years.min(max_years), until, id],
         )?;
+        // A contraproposta chega como mensagem nova: sem ela, caducava sem o treinador dar por isso
+        let (body, _) = Game::renewal_view(&self.offer(id)?, &cm_date(&until));
+        self.post_news("Contraproposta da Diretoria".into(), body, Some(id));
         self.unsaved = true;
         self.offer_view(id)
     }
@@ -367,6 +370,7 @@ mod tests {
         let v = g.ask_renewal(o.id, o.fee * 2, 5).unwrap();
         assert_eq!(v.status, "countered");
         assert!(v.fee > o.fee && v.years <= 3);
+        assert!(g.news[0].offer_id == Some(o.id) && g.news[0].body.contains("contraproposta"), "a contraproposta vira mensagem");
         let v2 = g.ask_renewal(o.id, o.fee * 2, 5).unwrap();
         assert!(v2.status == "countered" && v2.fee >= v.fee);
         let v3 = g.ask_renewal(o.id, o.fee * 2, 5).unwrap();

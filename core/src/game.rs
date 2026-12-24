@@ -227,7 +227,7 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 90: o tempo de jogo (`game.play_seconds`), nas Informações do Jogo (5.0, item 4).
 /// 91: o que a torcida achou das chegadas e saídas (`fan_moves`), 5.0 item 9.
 /// 92: os jogadores-modelo dos técnicos (`player_models`), do banco.
-pub const SAVE_VERSION: i32 = 93;
+pub const SAVE_VERSION: i32 = 94;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -1783,6 +1783,17 @@ impl Game {
             world.conn.execute("DELETE FROM unhappy WHERE reason = 'role'", [])?;
             world.conn.execute("UPDATE game SET version = 93", [])?;
             version = 93;
+        }
+        if version == 93 {
+            // A contraproposta da renovação não avisava e caducava: as caídas voltam por 14 dias
+            world.conn.execute(
+                "UPDATE offers SET status = 'countered', answer_on = date((SELECT date FROM game), '+14 days')
+                 WHERE kind = 'renewal' AND status = 'rejected' AND rounds > 0 AND buyer = (SELECT club_id FROM game)
+                   AND answer_on < (SELECT date FROM game)",
+                [],
+            )?;
+            world.conn.execute("UPDATE game SET version = 94", [])?;
+            version = 94;
         }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
