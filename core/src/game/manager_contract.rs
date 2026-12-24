@@ -47,9 +47,31 @@ impl Game {
         Ok(super::board::round_wage((self.average_wage(club)? * 1.2) as i64).max(1000))
     }
 
-    /// O teto da Diretoria: o salário e os anos que ela ainda aceita, pela confiança.
+    /// A média dos 11 maiores salários de jogadores do clube: a base de uma renovação.
+    fn eleven_wage(&self, club: i32) -> Result<i64> {
+        let avg: f64 = self.world.conn.query_row(
+            "SELECT COALESCE(AVG(wage), 0) FROM
+             (SELECT wage FROM people WHERE club_id = ? AND is_player = 1 ORDER BY wage DESC LIMIT 11)",
+            [club],
+            |r| r.get(0),
+        )?;
+        Ok(super::board::round_wage(avg as i64))
+    }
+
+    /// O teto da Diretoria: o salário e os anos que ela ainda aceita, pela confiança. O salário vai
+    /// até ao maior que ela libera para um jogador, na medida da confiança.
     fn board_ceiling(&self, club: i32, wage: i64, confidence: i32) -> Result<(i64, i64)> {
-        let base = self.coach_wage(club)? as f64 * (0.9 + confidence as f64 * 0.008);
+        let player_max: i64 = if club == self.club_id {
+            self.world.conn.query_row("SELECT max_wage FROM board WHERE id = 1", [], |r| r.get(0))?
+        } else {
+            let (top, bill): (i64, i64) = self.world.conn.query_row(
+                "SELECT COALESCE(MAX(wage), 0), COALESCE(SUM(wage), 0) FROM people WHERE club_id = ? AND is_player = 1",
+                [club],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            super::board::max_wage_for(top, bill)
+        };
+        let base = (self.coach_wage(club)? as f64 * (0.9 + confidence as f64 * 0.008)).max(player_max as f64 * confidence as f64 / 100.0);
         let years = match confidence {
             80.. => 4,
             65.. => 3,
@@ -121,8 +143,8 @@ impl Game {
             65.. => 2,
             _ => 1,
         };
-        let base = self.coach_wage(self.club_id)? as f64 * (0.8 + confidence as f64 * 0.004);
-        let offer = super::board::round_wage(base.max(wage as f64 * 1.05) as i64);
+        // Uma renovação nunca baixa o salário
+        let offer = super::board::round_wage(self.eleven_wage(self.club_id)?.max((wage as f64 * 1.05) as i64));
         let until = date::add_days(&self.date, ANSWER_DAYS).unwrap_or_default();
         self.world.conn.execute(
             "INSERT INTO offers (kind, person_id, buyer, seller, fee, asked, status, answer_on, created)
@@ -162,6 +184,15 @@ impl Game {
         self.world.conn.execute("UPDATE people SET contract_expires = ?, wage = ? WHERE id = ?", params![until, wage, self.manager_id])?;
         self.world.conn.execute("UPDATE offers SET fee = ?, asked = ?, status = 'done' WHERE id = ?", params![wage, years, o.id])?;
         let club = self.club(self.club_id).short_name;
+        // A imprensa também dá a notícia
+        let name = self.person_name(self.manager_id)?;
+        let press = format!(
+            "{name} assinou um novo contrato com o {club} e fica no comando do time até {}.\n\n\
+             Segundo a imprensa, o treinador vai ganhar {} por semana.",
+            cm_date(&until),
+            money_text(wage)
+        );
+        self.post_news_as("press", format!("{name} renova com o {club}"), press);
         let body = format!("Você renovou com o {club} até {}, com {} por semana.", cm_date(&until), money_text(wage));
         self.post_news_as("jobs", "Contrato renovado".into(), body);
         self.unsaved = true;
@@ -195,11 +226,7 @@ impl Game {
             return Err(Error::Invalid("Peça um salário e de 1 a 5 temporadas.".into()));
         }
         let (_, current) = self.manager_terms()?;
-        let confidence = self.confidence()?;
-        let (floor, max_years) = self.board_ceiling(self.club_id, current, confidence)?;
-        // O teto é o maior salário que a Diretoria libera para um jogador, na medida da confiança
-        let player_max: i64 = self.world.conn.query_row("SELECT max_wage FROM board WHERE id = 1", [], |r| r.get(0))?;
-        let max_wage = super::board::round_wage(player_max * confidence as i64 / 100).max(floor);
+        let (max_wage, max_years) = self.board_ceiling(self.club_id, current, self.confidence()?)?;
         let years = years as i64;
         if wage <= max_wage && years <= max_years {
             self.renew_manager(&o, wage, years)?;
@@ -257,8 +284,9 @@ impl Game {
             .collect::<rusqlite::Result<_>>()?;
         for (coach, club, name, wage, ambition, expires) in ended {
             let confidence = self.ai_confidence(club)?;
-            // O que ele pede: o salário do clube e mais pela ambição; quem já ganha acima disso, +10%
-            let standard = self.coach_wage(club)? as f64 * (1.0 + ambition as f64 / 40.0);
+            // O que ele pede: o salário do clube e mais pela ambição, pelo menos a média dos 11; quem
+            // já ganha acima disso, +10%
+            let standard = (self.coach_wage(club)? as f64 * (1.0 + ambition as f64 / 40.0)).max(self.eleven_wage(club)? as f64);
             let asked = super::board::round_wage(standard.max(wage as f64 * 1.1) as i64);
             let (max_wage, max_years) = self.board_ceiling(club, wage, confidence)?;
             let pays = asked <= max_wage || self.club_rep(club)? >= BIG_CLUB || self.debt_level(club)? == 0;
@@ -386,6 +414,7 @@ mod tests {
         let o = g.offers_where("kind = 'renewal' AND status = 'pending'", []).unwrap().remove(0);
         let v = g.ask_renewal(o.id, o.fee + 1000, 2).unwrap();
         assert_eq!(v.status, "done");
+        assert!(g.news[1].kind == "press" && g.news[1].title.contains("renova com o"), "a imprensa dá a notícia");
         assert_eq!(g.manager_terms().unwrap(), (Some(super::extend(&soon, 2)), o.fee + 1000));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -429,6 +458,17 @@ mod tests {
             g.world.conn.execute("INSERT OR REPLACE INTO ai_boards (club_id, confidence) VALUES (?, 60)", [club]).unwrap();
             g.world.conn.execute("UPDATE clubs SET reputation = ?, cash = ? WHERE id = ?", rusqlite::params![rep, cash, club]).unwrap();
         }
+        // O pequeno endividado sem folga no teto: só 11 salários (a média deles passa do teto) e
+        // confiança no mínimo
+        g.world.conn.execute("UPDATE people SET wage = 0 WHERE club_id = ? AND is_player = 1", [broke.1]).unwrap();
+        g.world
+            .conn
+            .execute(
+                "UPDATE people SET wage = 10000 WHERE id IN (SELECT id FROM people WHERE club_id = ? AND is_player = 1 LIMIT 11)",
+                [broke.1],
+            )
+            .unwrap();
+        g.world.conn.execute("INSERT OR REPLACE INTO ai_boards (club_id, confidence) VALUES (?, 50)", [broke.1]).unwrap();
         let (mut fresh, mut next) = (Vec::new(), 100_000);
         g.manager_contract_day(&mut fresh, &mut next).unwrap();
         let club_of =
