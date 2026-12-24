@@ -195,7 +195,11 @@ impl Game {
             return Err(Error::Invalid("Peça um salário e de 1 a 5 temporadas.".into()));
         }
         let (_, current) = self.manager_terms()?;
-        let (max_wage, max_years) = self.board_ceiling(self.club_id, current, self.confidence()?)?;
+        let confidence = self.confidence()?;
+        let (floor, max_years) = self.board_ceiling(self.club_id, current, confidence)?;
+        // O teto é o maior salário que a Diretoria libera para um jogador, na medida da confiança
+        let player_max: i64 = self.world.conn.query_row("SELECT max_wage FROM board WHERE id = 1", [], |r| r.get(0))?;
+        let max_wage = super::board::round_wage(player_max * confidence as i64 / 100).max(floor);
         let years = years as i64;
         if wage <= max_wage && years <= max_years {
             self.renew_manager(&o, wage, years)?;
@@ -366,14 +370,15 @@ mod tests {
         set(&g, &soon, 70);
         g.manager_contract_day(&mut fresh, &mut next).unwrap();
         let o = g.offers_where("kind = 'renewal' AND status = 'pending'", []).unwrap().remove(0);
-        // Pedir o dobro: contrapõe duas vezes, subindo, e à terceira encerra
-        let v = g.ask_renewal(o.id, o.fee * 2, 5).unwrap();
+        // Pedir acima do maior salário de jogador: contrapõe duas vezes, subindo, e à terceira encerra
+        let cap: i64 = g.world.conn.query_row("SELECT max_wage FROM board WHERE id = 1", [], |r| r.get(0)).unwrap();
+        let v = g.ask_renewal(o.id, cap * 2, 5).unwrap();
         assert_eq!(v.status, "countered");
         assert!(v.fee > o.fee && v.years <= 3);
         assert!(g.news[0].offer_id == Some(o.id) && g.news[0].body.contains("contraproposta"), "a contraproposta vira mensagem");
-        let v2 = g.ask_renewal(o.id, o.fee * 2, 5).unwrap();
+        let v2 = g.ask_renewal(o.id, cap * 2, 5).unwrap();
         assert!(v2.status == "countered" && v2.fee >= v.fee);
-        let v3 = g.ask_renewal(o.id, o.fee * 2, 5).unwrap();
+        let v3 = g.ask_renewal(o.id, cap * 2, 5).unwrap();
         assert_eq!(v3.status, "rejected");
         // Uma nova proposta: pedir dentro do teto renova logo
         g.world.conn.execute("UPDATE offers SET created = '2000-01-01' WHERE kind = 'renewal'", []).unwrap();

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { api } from '../api'
 import type { OfferView } from '../bindings/OfferView'
 import type { TransferView } from '../bindings/TransferView'
-import { cmDate, money } from '../format'
+import { cmDate, localText, money } from '../format'
 import { useGame } from '../game'
 import { useNav } from '../nav'
 import { setPendingAct } from '../personActions'
@@ -90,7 +90,7 @@ export function OfferButtons({
   }
   return (
     <div>
-      <div className="font-title text-[19px] text-white">{offer.text}</div>
+      <div className="font-title text-[19px] text-white">{localText(offer.text)}</div>
       {offer.actions.length > 0 &&
         portal(
           <div className={actionsTarget ? 'flex gap-1' : 'mt-2 flex flex-wrap gap-1'}>

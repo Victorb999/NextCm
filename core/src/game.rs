@@ -227,7 +227,7 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 90: o tempo de jogo (`game.play_seconds`), nas Informações do Jogo (5.0, item 4).
 /// 91: o que a torcida achou das chegadas e saídas (`fan_moves`), 5.0 item 9.
 /// 92: os jogadores-modelo dos técnicos (`player_models`), do banco.
-pub const SAVE_VERSION: i32 = 94;
+pub const SAVE_VERSION: i32 = 95;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -1784,16 +1784,16 @@ impl Game {
             world.conn.execute("UPDATE game SET version = 93", [])?;
             version = 93;
         }
-        if version == 93 {
+        if version == 93 || version == 94 {
             // A contraproposta da renovação não avisava e caducava: as caídas voltam por 14 dias
             world.conn.execute(
                 "UPDATE offers SET status = 'countered', answer_on = date((SELECT date FROM game), '+14 days')
                  WHERE kind = 'renewal' AND status = 'rejected' AND rounds > 0 AND buyer = (SELECT club_id FROM game)
-                   AND answer_on < (SELECT date FROM game)",
+                   AND answer_on IS NULL",
                 [],
             )?;
-            world.conn.execute("UPDATE game SET version = 94", [])?;
-            version = 94;
+            world.conn.execute("UPDATE game SET version = 95", [])?;
+            version = 95;
         }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
@@ -3023,6 +3023,24 @@ impl Game {
         })
     }
 
+    /// Porque é que um jogador do treinador fica fora do jogo de hoje.
+    fn why_out(&self, id: i32) -> Result<&'static str> {
+        let st = self.squads.state(id);
+        Ok(if st.injury.is_some() {
+            "lesionado"
+        } else if self.away_internationals().contains(&id) {
+            "na seleção"
+        } else if let Some((kind, _)) = self.absence(id)? {
+            if kind == "leave" { "de folga" } else { "ausente" }
+        } else if self.unnumbered()?.contains(&id) {
+            "sem número"
+        } else if st.suspended_in(None) > 0 || self.banned_players().contains(&id) {
+            "suspenso"
+        } else {
+            "não inscrito nesta competição"
+        })
+    }
+
     /// O adjunto mexeu na equipa porque havia indisponíveis.
     fn changes_news(&self, id: i32, changes: &[(Option<i32>, i32)]) -> Result<NewsItem> {
         let mut lines = Vec::new();
@@ -3030,8 +3048,7 @@ impl Game {
             let inn = self.person_name(inn)?;
             lines.push(match out {
                 Some(out) => {
-                    let st = self.squads.state(out);
-                    let why = if st.injury.is_some() { "lesionado" } else { "suspenso" };
+                    let why = self.why_out(out)?;
                     format!("Sai {} ({why}), entra {inn}.", self.person_name(out)?)
                 }
                 None => format!("Entra {inn} para completar o time."),
@@ -4217,6 +4234,32 @@ pub fn list_saves(dir: &Path) -> Result<Vec<SaveSummary>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_called_up_player_is_not_called_suspended() {
+        let Some(path) = World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = crate::TempDir::new(format!("nextcm-motivo-{}", std::process::id()));
+        let new = crate::NewGame {
+            save_name: "Motivo".into(),
+            first_name: "Victor".into(),
+            last_name: "Araujo".into(),
+            birth_date: None,
+            nation_id: None,
+            club_id: 7568,
+            leagues: Vec::new(),
+            start: Default::default(),
+            license: 0,
+            real_players: true,
+            masking: true,
+            experience: 0,
+            favourite_club: None,
+        };
+        let g = Game::create(&path, &dir, &new, 3).unwrap();
+        let id: i32 =
+            g.world.conn.query_row("SELECT id FROM people WHERE club_id = 7568 AND is_player = 1 LIMIT 1", [], |r| r.get(0)).unwrap();
+        g.world.conn.execute("INSERT INTO call_ups (person_id, team_id, leaves) VALUES (?, 1, ?)", params![id, g.date]).unwrap();
+        assert_eq!(g.why_out(id).unwrap(), "na seleção");
+    }
 
     #[test]
     fn kickoff_by_part_of_the_day() {
