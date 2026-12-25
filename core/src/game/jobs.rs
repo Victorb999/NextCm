@@ -185,7 +185,7 @@ impl Game {
 
     /// O treinador de um clube (cargo 5).
     pub(super) fn coach_of(&self, club: i32) -> Result<Option<(i32, String)>> {
-        Ok(self
+        let coach: Option<(i32, String)> = self
             .world
             .conn
             .query_row(
@@ -193,7 +193,11 @@ impl Game {
                 params![club, self.manager_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .optional()?)
+            .optional()?;
+        if let Some((id, name)) = &coach {
+            self.cite(*id, name);
+        }
+        Ok(coach)
     }
 
     pub(super) fn ai_confidence(&self, club: i32) -> Result<i32> {
@@ -448,6 +452,7 @@ impl Game {
             self.world.conn.execute("INSERT OR REPLACE INTO ai_boards (club_id, confidence) VALUES (?, ?)", params![club, AI_START])?;
             if self.newsworthy(club)? {
                 let name = self.club(club).name;
+                self.cite(id, &coach_name);
                 self.push_news(
                     fresh,
                     next_id,

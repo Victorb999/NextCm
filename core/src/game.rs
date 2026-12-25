@@ -6,6 +6,7 @@
 //! pára antes de o jogar: os outros jogos do dia já estão decididos, e o do treinador corre
 //! aos bocados pela tela da partida (`live_*`) até [`Game::live_finish`] fechar o dia.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -227,7 +228,8 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 90: o tempo de jogo (`game.play_seconds`), nas Informações do Jogo (5.0, item 4).
 /// 91: o que a torcida achou das chegadas e saídas (`fan_moves`), 5.0 item 9.
 /// 92: os jogadores-modelo dos técnicos (`player_models`), do banco.
-pub const SAVE_VERSION: i32 = 95;
+/// 96: os códigos das pessoas que cada notícia cita (`news.people`).
+pub const SAVE_VERSION: i32 = 96;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -697,6 +699,10 @@ pub struct NewsItem {
     #[serde(skip)]
     #[ts(skip)]
     pub quiet: bool,
+    /// As pessoas citadas (nome escrito, id): num nome repetido, o clique abre a certa.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub people: Vec<(String, i32)>,
 }
 
 /// Um resultado do dia no "Processando" (5.0, item 3).
@@ -855,6 +861,8 @@ pub struct Game {
     day_scorers: HashMap<i32, String>,
     /// O índice do mercado da IA da véspera (refeito às segundas e quintas): só em memória.
     market_cache: Option<market::Market>,
+    /// Os nomes escritos nesta parte do dia e de quem são (`cite`), para as notícias: só em memória.
+    cited: RefCell<HashMap<String, i32>>,
     /// O tempo de jogo gravado e desde quando o jogo está aberto (o resto soma-se ao gravar).
     play_seconds: i64,
     opened: std::time::Instant,
@@ -1028,6 +1036,7 @@ impl Game {
             tx.execute_batch(board::WAGE_EXTRA_SCHEMA)?;
             tx.execute_batch(news_subs::NEWS_SUBS_SCHEMA)?;
             tx.execute_batch(news_archive::NEWS_ARCHIVE_SCHEMA)?;
+            tx.execute_batch(news_links::NEWS_PEOPLE_SCHEMA)?;
             tx.execute_batch(blocked_move::BLOCKED_SCHEMA)?;
             tx.execute_batch(squad_moods::OFFBEST_SCHEMA)?;
             tx.execute_batch(squad_moods::OUTPOS_SCHEMA)?;
@@ -1116,6 +1125,7 @@ impl Game {
                 prestart: false,
                 day_scorers: HashMap::new(),
                 market_cache: None,
+                cited: RefCell::default(),
                 play_seconds: 0,
                 opened: std::time::Instant::now(),
             };
@@ -1795,6 +1805,12 @@ impl Game {
             world.conn.execute("UPDATE game SET version = 95", [])?;
             version = 95;
         }
+        // Save 96: os códigos das pessoas que cada notícia cita
+        if version == 95 {
+            world.conn.execute_batch(news_links::NEWS_PEOPLE_SCHEMA)?;
+            world.conn.execute("UPDATE game SET version = 96", [])?;
+            version = 96;
+        }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
                 "Jogo salvo numa versão diferente do NextCM (formato {version}, esperado {SAVE_VERSION})."
@@ -1818,7 +1834,7 @@ impl Game {
         )?;
         let news = world
             .conn
-            .prepare("SELECT id, date, kind, title, body, read, offer_id, link, part FROM news ORDER BY date DESC, id DESC")?
+            .prepare("SELECT id, date, kind, title, body, read, offer_id, link, part, people FROM news ORDER BY date DESC, id DESC")?
             .query_map([], |r| {
                 Ok(NewsItem {
                     id: r.get(0)?,
@@ -1832,6 +1848,7 @@ impl Game {
                     awaiting: false,
                     part: r.get(8)?,
                     quiet: false,
+                    people: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -1929,6 +1946,7 @@ impl Game {
             prestart: false,
             day_scorers: HashMap::new(),
             market_cache: None,
+            cited: RefCell::default(),
             play_seconds,
             opened: std::time::Instant::now(),
         };
@@ -2086,10 +2104,12 @@ impl Game {
         let tx = &self.world.conn;
         tx.execute("DELETE FROM news", [])?;
         {
-            let mut stmt = tx
-                .prepare("INSERT INTO news (id, date, kind, title, body, read, offer_id, link, part) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")?;
+            let mut stmt = tx.prepare(
+                "INSERT INTO news (id, date, kind, title, body, read, offer_id, link, part, people) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )?;
             for n in pending.iter().rev().chain(&self.news) {
-                stmt.execute(params![n.id, n.date, n.kind, n.title, n.body, n.read as i32, n.offer_id, n.link, n.part])?;
+                let people = serde_json::to_string(&n.people).unwrap_or_else(|_| "[]".into());
+                stmt.execute(params![n.id, n.date, n.kind, n.title, n.body, n.read as i32, n.offer_id, n.link, n.part, people])?;
             }
         }
         tx.execute("DELETE FROM fixtures", [])?;
@@ -2263,6 +2283,7 @@ impl Game {
         if self.live.is_some() {
             return self.live_finish();
         }
+        self.cited.borrow_mut().clear();
         // Despedido, o treinador fica sem clube (o jogo continua): nada do clube é com ele
         let unemployed = self.sacked();
         // Convocados sem número: no app o treinador escolhe; sem ele (CLI, testes) vai o Auto
@@ -2552,7 +2573,7 @@ impl Game {
             let sides = live.sides();
             let injuries = sides[0].injured.len() + sides[1].injured.len();
             self.records.push(MatchRecord { fixture_id: live.fixture.id, stats: live.stats(), subs: live.subs_made(), injuries });
-            let goals: Vec<String> = (0..2).flat_map(|s| live.scorers(s)).map(|(name, minute)| format!("{name} ({minute})")).collect();
+            let goals: Vec<String> = (0..2).flat_map(|s| live.scorers(s)).map(|(_, name, minute)| format!("{name} ({minute})")).collect();
             if !goals.is_empty() {
                 self.day_scorers.insert(live.fixture.id, goals.join(", "));
             }
@@ -2957,11 +2978,13 @@ impl Game {
 
     fn person_name(&self, id: i32) -> Result<String> {
         // A alcunha dada pelo treinador, se houver
-        Ok(self.world.conn.query_row(
+        let name: String = self.world.conn.query_row(
             "SELECT COALESCE((SELECT nickname FROM nicknames WHERE person_id = p.id), p.display_name) FROM people p WHERE p.id = ?",
             [id],
             |r| r.get(0),
-        )?)
+        )?;
+        self.cite(id, &name);
+        Ok(name)
     }
 
     /// Ids novos para as notícias de `fresh` que coincidem com as já guardadas: há funções que
@@ -2981,6 +3004,7 @@ impl Game {
     }
 
     fn news_item(&self, id: i32, kind: &str, title: String, body: String) -> NewsItem {
+        let people = self.cited_in(&title, &body);
         NewsItem {
             id,
             date: self.date.clone(),
@@ -2993,6 +3017,7 @@ impl Game {
             awaiting: false,
             part: self.part,
             quiet: false,
+            people,
         }
     }
 
@@ -3338,30 +3363,27 @@ impl Game {
         for (side, club) in [(0, &home), (1, &away)] {
             let goals = live.scorers(side);
             if !goals.is_empty() {
-                let list: Vec<String> = goals.iter().map(|(n, min)| format!("{n} {min}'")).collect();
+                let list: Vec<String> = goals
+                    .iter()
+                    .map(|(id, n, min)| {
+                        self.cite(*id, n);
+                        format!("{n} {min}'")
+                    })
+                    .collect();
                 scorers += &format!("\n{}: {}", club.short_name, list.join(", "));
             }
         }
         if !scorers.is_empty() {
             scorers = format!("\n\nGols:{scorers}");
         }
-        NewsItem {
+        let (comp, label) = (self.fixture(m).competition, self.match_label(m));
+        let head = if comp == label { comp } else { format!("{comp}, {label}") };
+        self.news_item(
             id,
-            date: self.date.clone(),
-            kind: "competition".into(),
-            title: format!("{} {hg}-{ag} {}{}", home.short_name, away.short_name, score_suffix(m)),
-            body: {
-                let (comp, label) = (self.fixture(m).competition, self.match_label(m));
-                let head = if comp == label { comp } else { format!("{comp}, {label}") };
-                format!("{head}.\n\n{what}{extra}{pens}{scorers}{standing}")
-            },
-            read: false,
-            offer_id: None,
-            link: None,
-            awaiting: false,
-            part: self.part,
-            quiet: false,
-        }
+            "competition",
+            format!("{} {hg}-{ag} {}{}", home.short_name, away.short_name, score_suffix(m)),
+            format!("{head}.\n\n{what}{extra}{pens}{scorers}{standing}"),
+        )
     }
 
     /// Como se decidiu a final entre `winner` e `second`: " nos pênaltis (4-3)", " na
@@ -3433,19 +3455,7 @@ impl Game {
         {
             body += &format!("\n\n{fate}");
         }
-        Ok(Some(NewsItem {
-            id,
-            date: self.date.clone(),
-            kind: "competition".into(),
-            title: format!("{champion} campeão {}", self.of_competition(competition_id)),
-            body,
-            read: false,
-            offer_id: None,
-            link: None,
-            awaiting: false,
-            part: self.part,
-            quiet: false,
-        }))
+        Ok(Some(self.news_item(id, "competition", format!("{champion} campeão {}", self.of_competition(competition_id)), body)))
     }
 
     /// Notícia do início de uma época (do ano civil ou europeia): as competições dessa época
@@ -3486,19 +3496,7 @@ impl Game {
             self.competition_name(first.competition_id),
             self.match_label(first)
         );
-        Some(NewsItem {
-            id,
-            date: self.date.clone(),
-            kind: "competition".into(),
-            title: format!("Calendário {label}"),
-            body,
-            read: false,
-            offer_id: None,
-            link: None,
-            awaiting: false,
-            part: self.part,
-            quiet: false,
-        })
+        Some(self.news_item(id, "competition", format!("Calendário {label}"), body))
     }
 
     /// A época em curso (o ano).
@@ -4169,6 +4167,7 @@ fn welcome_news(world: &World, club: &ClubRef, manager: &str, date: &str) -> Res
         awaiting: false,
         part: MORNING,
         quiet: false,
+        people: Vec::new(),
     })
 }
 

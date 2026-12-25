@@ -56,6 +56,12 @@ fn years_factor(offered: i32, wanted: i32, age: i32) -> f64 {
     }
 }
 
+/// O salário mais baixo que ele pode aceitar, com os anos que mais lhe agradam.
+pub(super) fn lowest_wage(wage: i64, wanted: i32, age: i32) -> f64 {
+    let years = (1..=5).map(|y| years_factor(y, wanted, age)).fold(f64::MAX, f64::min);
+    WAGE_FLOOR * wage as f64 * years
+}
+
 /// A função, como o jogador a diz ("espera ser importante").
 fn role_label(role: usize) -> &'static str {
     match SQUAD_ROLES.get(role).map(|r| r.0) {

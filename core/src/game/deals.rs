@@ -301,6 +301,8 @@ pub struct ContractTerms {
     pub budget: i64,
     #[ts(type = "number")]
     pub max_wage: i64,
+    /// O teto da direção nem chega ao mínimo que ele aceita: nesta função, recusa sempre.
+    pub out_of_reach: bool,
     /// A folha salarial de hoje e o limite da direcção (por semana): quanto sobra para este.
     #[ts(type = "number")]
     pub wage_bill: i64,
@@ -839,15 +841,19 @@ impl Game {
     /// (acerto de −5% a +10% fixo por jogador e época), mais 12% por cada degrau abaixo da
     /// função que espera (−4% por degrau acima); o prémio em semanas de salário; os anos pela idade.
     /// A personalidade: o ambicioso que seria dos indispensáveis pede mais, o leal pede menos
-    /// para renovar e mais para deixar o clube onde está.
+    /// para renovar e mais para deixar o clube onde está. Na renovação, a base é a média de
+    /// [`finance::renewal_demand`]: quem fica olha para o elenco, não só para o próprio valor.
     pub(super) fn demand(&self, person: i32, f: &Facts, role: usize, renewal: bool, free: bool) -> Result<Demand> {
-        let base = wage_demand(f.value.max(f.ca as i64 * 20_000), f.wage, self.wage_wealth(self.club_id)?, f.age);
+        let mut base = wage_demand(f.value.max(f.ca as i64 * 20_000), f.wage, self.wage_wealth(self.club_id)?, f.age);
+        if renewal {
+            base = finance::renewal_demand(base, f.wage, self.peers_wage(person, f.ca)?, self.level_wage(f.ca)?, f.age);
+        }
         let year: u64 = self.date[0..4].parse().unwrap_or(0);
         let mut ask = base as f64 * (0.95 + 0.15 * uniform(&mut self.deal_rng(person, 0xDE3A ^ year)));
         let expected = self.expected_role(person, f)?;
         let diff = SQUAD_ROLES[role].2 - SQUAD_ROLES[expected].2;
         ask *= if diff > 0 { 1.0 + 0.12 * diff as f64 } else { 1.0 + 0.04 * diff as f64 };
-        ask *= personality::ambition_wage(f.ambition, expected == 0);
+        ask *= personality::ambition_wage(f.ambition, renewal || expected == 0);
         if renewal {
             ask *= personality::loyalty_renewal(f.loyalty);
             // Quem quer sair pede mais para ficar
@@ -875,6 +881,35 @@ impl Game {
             _ => 2,
         };
         Ok(Demand { wage, bonus: finance::round_money(wage as f64 * weeks), years })
+    }
+
+    /// O salário médio dos 3 colegas de CA mais parecido no clube do treinador (o mesmo grupo do
+    /// "Acha que merece ganhar mais").
+    fn peers_wage(&self, person: i32, ca: i32) -> Result<Option<f64>> {
+        Ok(self
+            .world
+            .conn
+            .prepare_cached(
+                "SELECT AVG(wage) FROM (SELECT p.wage FROM people p JOIN players pl ON pl.person_id = p.id
+                 WHERE p.club_id = ?1 AND p.is_player = 1 AND p.id <> ?2 AND p.wage > 0 AND ABS(pl.current_ability - ?3) <= ?4
+                 ORDER BY ABS(pl.current_ability - ?3), p.wage DESC, p.id LIMIT 3)",
+            )?
+            .query_row(params![self.club_id, person, ca, super::squad_moods::PAID_CA_GAP], |r| r.get(0))?)
+    }
+
+    /// O salário do mercado para o nível: a mediana de quem tem CA parecido, em todos os clubes.
+    fn level_wage(&self, ca: i32) -> Result<Option<f64>> {
+        let mut wages: Vec<i64> = self
+            .world
+            .conn
+            .prepare_cached(
+                "SELECT p.wage FROM players pl JOIN people p ON p.id = pl.person_id
+                 WHERE pl.current_ability BETWEEN ?1 - 5 AND ?1 + 5 AND p.is_player = 1 AND p.club_id IS NOT NULL AND p.wage > 0",
+            )?
+            .query_map([ca], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        wages.sort_unstable();
+        Ok(wages.get(wages.len() / 2).map(|&w| w as f64))
     }
 
     /// Fim de um contrato de `years` épocas: num pré-contrato conta a partir do fim do atual.
@@ -1911,19 +1946,7 @@ impl Game {
     }
 
     fn offer_news_plain(&self, fresh: &mut Vec<NewsItem>, next_id: &mut i32, title: String, body: String) {
-        fresh.push(NewsItem {
-            id: *next_id,
-            date: self.date.clone(),
-            kind: "message".into(),
-            title,
-            body,
-            read: false,
-            offer_id: None,
-            link: None,
-            awaiting: false,
-            part: self.part,
-            quiet: false,
-        });
+        fresh.push(self.news_item(*next_id, "message", title, body));
         *next_id += 1;
     }
 
@@ -2114,6 +2137,7 @@ Confirme até {}.",
         let (asks, suggested) = self.extras_demand(person, &f, d.wage)?;
         let ends = (1..=5).map(|y| self.contract_end(&f, precontract, y)).collect::<Result<Vec<_>>>()?;
         let fee = if let Party::Transfer(o) = &party { o.fee } else { 0 };
+        let max_wage = self.role_max_wage(chosen)?;
         Ok(ContractTerms {
             person_id: person,
             name,
@@ -2140,7 +2164,8 @@ Confirme até {}.",
             fee,
             cash: self.cash_of(self.club_id)?,
             budget: self.transfer_budget()?,
-            max_wage: self.role_max_wage(chosen)?,
+            max_wage,
+            out_of_reach: (max_wage as f64) < super::contracts::lowest_wage(d.wage, d.years, f.age),
             wage_bill: self.board_view()?.wage_bill,
             wage_budget: self.board_view()?.wage_budget,
             asks,
@@ -3037,14 +3062,15 @@ Confirme até {}.",
     /// Aviso dos contratos a acabar daqui a 6, 3 e 1 mês: os do plantel (também os emprestados
     /// a outros clubes) e os da Lista Preferencial. Quem já assinou um pré-contrato fica de fora.
     pub(super) fn contract_warning(&mut self, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
-        type Row = (i32, String, String, Option<i32>, bool);
+        type Row = (i32, String, String, Option<i32>, bool, i32);
         let rows: Vec<Row> = self
             .world
             .conn
             .prepare_cached(
                 "SELECT CASE ?2 WHEN date(p.contract_expires, '-6 months') THEN 6 WHEN date(p.contract_expires, '-3 months') THEN 3 ELSE 1 END,
                         p.display_name, p.contract_expires, p.club_id,
-                        (p.club_id = ?1 AND p.id NOT IN (SELECT person_id FROM loans)) OR p.id IN (SELECT person_id FROM loans WHERE parent_id = ?1)
+                        (p.club_id = ?1 AND p.id NOT IN (SELECT person_id FROM loans)) OR p.id IN (SELECT person_id FROM loans WHERE parent_id = ?1),
+                        p.id
                  FROM people p
                  WHERE p.is_player = 1 AND p.contract_expires IS NOT NULL
                    AND ?2 IN (date(p.contract_expires, '-6 months'), date(p.contract_expires, '-3 months'), date(p.contract_expires, '-1 months'))
@@ -3054,21 +3080,22 @@ Confirme até {}.",
                    AND p.id NOT IN (SELECT person_id FROM offers WHERE kind = 'contract' AND status = 'signed')
                  ORDER BY p.contract_expires, p.display_name",
             )?
-            .query_map(params![self.club_id, self.date], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .query_map(params![self.club_id, self.date], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
             .collect::<rusqlite::Result<_>>()?;
         if rows.is_empty() {
             return Ok(());
         }
+        rows.iter().for_each(|r| self.cite(r.5, &r.1));
         let left = |m: i32| if m == 1 { "Falta 1 mês".to_string() } else { format!("Faltam {m} meses") };
         let mut lines = Vec::new();
-        for &(m, ref name, ref ends, _, _) in rows.iter().filter(|r| r.4) {
+        for &(m, ref name, ref ends, ..) in rows.iter().filter(|r| r.4) {
             let pre = if m == 6 { " A partir de hoje, outros clubes podem assinar um pré-contrato com ele." } else { "" };
             lines.push(format!("{} para acabar o contrato de {name} ({}).{pre}", left(m), cm_date(ends)));
         }
         if !lines.is_empty() {
             lines.push("Ofereça um contrato novo no perfil (aba Transferência) ou ele sai de graça.".into());
         }
-        for &(_, ref name, ref ends, club, _) in rows.iter().filter(|r| !r.4) {
+        for &(_, ref name, ref ends, club, ..) in rows.iter().filter(|r| !r.4) {
             let at = club.map_or(String::new(), |c| format!(" com o {}", self.club(c).short_name));
             lines.push(format!(
                 "{name}, da sua Lista Preferencial: o contrato{at} acaba em {}. Já dá para propor um pré-contrato.",

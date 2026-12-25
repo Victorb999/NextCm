@@ -40,6 +40,10 @@ fee: number, cash: number,
  */
 budget: number, maxWage: number, 
 /**
+ * O teto da direção nem chega ao mínimo que ele aceita: nesta função, recusa sempre.
+ */
+outOfReach: boolean, 
+/**
  * A folha salarial de hoje e o limite da direcção (por semana): quanto sobra para este.
  */
 wageBill: number, wageBudget: number, 

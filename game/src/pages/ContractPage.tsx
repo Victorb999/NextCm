@@ -67,8 +67,9 @@ function RolePicker({ terms, onPick }: { terms: ContractTerms; onPick: (role: st
           {terms.wage > terms.maxWage && (
             <div className="pt-3 text-[16px] text-cm-dim">
               Na função que espera, {terms.name} pede {wageText(terms.wage, true)} e a diretoria autoriza até{' '}
-              {wageText(terms.maxWage, true)}: você pode oferecer até esse teto e ele decide. Os limites de cada função sobem com a folha:
-              passe fundos de transferências para os salários em Equilibrar orçamentos (Confiança da Diretoria).
+              {wageText(terms.maxWage, true)}:{' '}
+              {terms.outOfReach ? 'nessa função ele vai recusar.' : 'você pode oferecer até esse teto e ele decide.'} Os limites de cada
+              função sobem com a folha: passe fundos de transferências para os salários em Equilibrar orçamentos (Confiança da Diretoria).
             </div>
           )}
         </div>

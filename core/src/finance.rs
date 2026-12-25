@@ -253,7 +253,14 @@ pub fn club_wealth(club: i32, revenue: f64, division: Option<i32>) -> f64 {
 }
 
 pub fn wage_demand(value: i64, current_wage: i64, wealth: f64, age: i32) -> i64 {
-    let youth = match age {
+    let by_value = value as f64 * VALUE_WAGE / 52.0 * age_wage(age);
+    let ask = (by_value * wealth).max(current_wage as f64 * 1.1).max(100.0 * WAGE_SCALE);
+    round_wage(ask)
+}
+
+/// A idade no salário pedido: o jovem pede menos do que o valor dele daria, o veterano mais.
+fn age_wage(age: i32) -> f64 {
+    match age {
         ..=18 => 0.25,
         19 => 0.4,
         20 => 0.5,
@@ -267,10 +274,17 @@ pub fn wage_demand(value: i64, current_wage: i64, wealth: f64, age: i32) -> i64 
         31 => 1.7,
         32 => 2.0,
         _ => 2.3,
-    };
-    let by_value = value as f64 * VALUE_WAGE / 52.0 * youth;
-    let ask = (by_value * wealth).max(current_wage as f64 * 1.1).max(100.0 * WAGE_SCALE);
-    round_wage(ask)
+    }
+}
+
+/// O salário pedido para renovar: a média do que pede pelo valor (`full`), do que ganha hoje, do
+/// salário dos colegas do nível dele e do salário do mercado para o nível (o jovem conta só a
+/// parte da idade dele). Nunca acima de `full` nem menos de 10% acima do atual.
+pub fn renewal_demand(full: i64, current_wage: i64, peers: Option<f64>, market: Option<f64>, age: i32) -> i64 {
+    let market = market.map(|m| m * age_wage(age).min(1.0));
+    let parts: Vec<f64> = [Some(full as f64), Some(current_wage as f64), peers, market].into_iter().flatten().collect();
+    let mean = parts.iter().sum::<f64>() / parts.len() as f64;
+    round_wage(mean.max(current_wage as f64 * 1.1)).min(full)
 }
 
 /// Um salário semanal arredondado a €100 (abaixo de €10K) ou a €1K.
@@ -422,6 +436,17 @@ mod tests {
         assert!(club_wealth(379, 100e6, Some(196)) > 2.0 * club_wealth(-1, 100e6, Some(196)));
         // Fora da tabela, ninguém fatura mais do que o 30.º da Money League
         assert!(club_revenue(-1, 9000, Some(46)) <= OUTSIDE_TABLE_MAX);
+    }
+
+    #[test]
+    fn renewal_looks_at_the_squad_and_the_market() {
+        // O Arnu do Stockport: 21 anos, €56M, ganha 1.400 por semana. Pedia 37.000; pela média, ~15.000
+        let ask = renewal_demand(37_000, 1_400, Some(5_100.0), Some(29_000.0), 21);
+        assert!((14_000..17_000).contains(&ask), "{ask}");
+        // Nunca acima do pedido pelo valor, nem menos de 10% acima do que ganha
+        assert_eq!(renewal_demand(10_000, 9_000, Some(60_000.0), Some(60_000.0), 26), 10_000);
+        assert_eq!(renewal_demand(22_000, 20_000, Some(1_000.0), Some(1_000.0), 26), 22_000);
+        assert_eq!(renewal_demand(8_000, 4_000, None, None, 26), 6_000);
     }
 
     #[test]

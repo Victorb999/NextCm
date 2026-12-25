@@ -283,6 +283,7 @@ impl Game {
             .query_map(params![self.manager_id, self.date], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (coach, club, name, wage, ambition, expires) in ended {
+            self.cite(coach, &name);
             let confidence = self.ai_confidence(club)?;
             // O que ele pede: o salário do clube e mais pela ambição, pelo menos a média dos 11; quem
             // já ganha acima disso, +10%

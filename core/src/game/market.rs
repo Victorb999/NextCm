@@ -1725,6 +1725,7 @@ impl Game {
             }
             let from = d.from.as_ref().map_or("sem clube".to_string(), |c| c.short_name.clone());
             let to = d.to.as_ref().map_or("sem clube".to_string(), |c| c.short_name.clone());
+            self.cite(d.person_id, &d.name);
             lines.push(match d.kind.as_str() {
                 "loan" => format!("{} ({from}) emprestado ao {to}", d.name),
                 "agreement" => format!("{}: {to} firma acordo com o {from} por {}", d.name, money_text(d.fee)),
@@ -1755,6 +1756,7 @@ impl Game {
             let from = d.from.as_ref().map_or("sem clube".to_string(), |c| c.short_name.clone());
             let to = d.to.as_ref().map_or("sem clube".to_string(), |c| c.short_name.clone());
             let name = &d.name;
+            self.cite(d.person_id, name);
             let (title, body) = match d.kind.as_str() {
                 "agreement" => {
                     let on: Option<String> = self

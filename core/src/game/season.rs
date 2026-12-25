@@ -690,7 +690,10 @@ impl Game {
             .iter()
             .filter(|r| r.0 >= NOTABLE_REFUSAL && r.3 != self.club_id)
             .take(10)
-            .map(|r| format!("{} ({})", r.2, self.club_short(r.3)))
+            .map(|r| {
+                self.cite(r.1, &r.2);
+                format!("{} ({})", r.2, self.club_short(r.3))
+            })
             .collect();
         if !names.is_empty() {
             let body = format!("Não quiseram renovar e estão livres para assinar com outro clube: {}.", join_names(&names));
@@ -701,6 +704,7 @@ impl Game {
         for (_, id, name, club, years) in stars_renewed.into_iter().take(2) {
             let wage: i64 = self.world.conn.query_row("SELECT COALESCE(wage, 0) FROM people WHERE id = ?", [id], |r| r.get(0))?;
             let team = self.club_short(club);
+            self.cite(id, &name);
             let body = format!(
                 "{name} assinou um novo contrato com o {team}: {years} temporadas, com um salário de {} por semana.",
                 super::market::money_text(wage)

@@ -1,8 +1,10 @@
 //! Ligações das notícias: os nomes de jogadores, staff e clubes que uma notícia cita, para a
 //! tela de Notícias os mostrar como ligações (um clique abre o perfil ou o clube). Calculado
 //! na hora: cada sequência de palavras do texto que comece por maiúscula é procurada nos
-//! nomes da base de dados. Num nome repetido ganha a pessoa da proposta da notícia, depois quem
-//! está perto do treinador (o plantel, as transferências do dia, as outras propostas), depois o clube e, por fim, o jogador mais capaz.
+//! nomes da base de dados. Num nome repetido ganha a pessoa da proposta da notícia, depois a que
+//! a notícia gravou ao ser escrita (`news.people`). Sem isso (as antigas): quem está perto do
+//! treinador (o plantel, as transferências do dia, as outras propostas), depois o clube e, por
+//! fim, quem joga num clube citado ou o mais capaz.
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,6 +14,9 @@ use ts_rs::TS;
 
 use super::Game;
 use crate::Result;
+
+/// Save 96: as pessoas citadas por cada notícia, em JSON (`[["Marcelo", 39804]]`).
+pub(super) const NEWS_PEOPLE_SCHEMA: &str = "ALTER TABLE news ADD COLUMN people TEXT NOT NULL DEFAULT '[]';";
 
 /// Um nome numa notícia: o texto tal como aparece e o que abre.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -79,6 +84,21 @@ impl NewsCard {
 }
 
 impl Game {
+    /// Anota de quem é um nome que vai para um texto. O `person_name` já o faz: só é preciso
+    /// para os nomes lidos direto do banco.
+    pub(super) fn cite(&self, id: i32, name: &str) {
+        self.cited.borrow_mut().insert(name.to_string(), id);
+    }
+
+    /// As pessoas anotadas (`cite`) que uma notícia cita.
+    pub(super) fn cited_in(&self, title: &str, body: &str) -> Vec<(String, i32)> {
+        let cited = self.cited.borrow();
+        let mut people: Vec<(String, i32)> =
+            candidates(&format!("{title}\n{body}")).into_iter().filter_map(|n| cited.get(&n).map(|&id| (n, id))).collect();
+        people.sort_unstable();
+        people
+    }
+
     /// De quem fala a notícia: a primeira pessoa ou clube citado no título (senão no texto).
     pub fn news_subject(&self, news_id: i32) -> Result<Option<NewsLink>> {
         let Some(n) = self.news.iter().find(|n| n.id == news_id) else { return Ok(None) };
@@ -127,18 +147,23 @@ impl Game {
         // transferências desse dia, as das listas dos olheiros e as do jogo das reservas da notícia
         let reserve_fixture = n.link.as_deref().and_then(|l| l.strip_prefix("sheet:-")).and_then(|f| f.parse::<i32>().ok()).unwrap_or(0);
         // Da menos para a mais provável: num nome repetido fica a última
-        let near: HashMap<String, i32> = conn
+        let mut near: HashMap<String, i32> = conn
             .prepare_cached(
                 "SELECT p.id, p.display_name, 0 AS rank FROM people p JOIN scout_finds f ON f.person_id = p.id
                  UNION SELECT p.id, p.display_name, 1 FROM people p JOIN offers o ON o.person_id = p.id
                  UNION SELECT p.id, p.display_name, 2 FROM people p JOIN transfers t ON t.person_id = p.id WHERE t.date = ?2
                  UNION SELECT p.id, p.display_name, 3 FROM people p JOIN reserve_apps a ON a.person_id = p.id WHERE a.fixture = ?3
                  UNION SELECT id, display_name, 4 FROM people WHERE club_id = ?1
-                 UNION SELECT p.id, p.display_name, 5 FROM people p JOIN offers o ON o.person_id = p.id WHERE o.id = ?4
                  ORDER BY rank, 1",
             )?
-            .query_map(rusqlite::params![self.club_id, n.date, reserve_fixture, n.offer_id], |r| Ok((r.get::<_, String>(1)?, r.get(0)?)))?
+            .query_map(rusqlite::params![self.club_id, n.date, reserve_fixture], |r| Ok((r.get::<_, String>(1)?, r.get(0)?)))?
             .collect::<rusqlite::Result<_>>()?;
+        near.extend(n.people.iter().cloned());
+        let offered = conn
+            .prepare_cached("SELECT p.display_name, p.id FROM people p JOIN offers o ON o.person_id = p.id WHERE o.id = ?")?
+            .query_row([n.offer_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        near.extend(offered);
         // Os clubes pelo nome e pelo nome curto (num nome repetido, o de mais reputação)
         let mut clubs: HashMap<String, (i32, i32)> = HashMap::new();
         let mut stmt = conn.prepare_cached("SELECT id, name, short_name, COALESCE(reputation, 0) FROM clubs")?;
@@ -173,8 +198,7 @@ impl Game {
         }
         // O resto: qualquer pessoa com esse nome (o índice é sem maiúsculas; o 2.º "=" exige-as)
         let mut anyone = conn.prepare_cached(
-            "SELECT id FROM people WHERE display_name = ?1 COLLATE NOCASE AND display_name = ?1
-             ORDER BY ability DESC LIMIT 1",
+            "SELECT id, club_id FROM people WHERE display_name = ?1 COLLATE NOCASE AND display_name = ?1 ORDER BY ability DESC",
         )?;
         let mut links: Vec<NewsLink> = Vec::new();
         let mut loose: Vec<usize> = Vec::new();
@@ -186,7 +210,10 @@ impl Game {
             } else if let Some(&id) = comps.get(&name) {
                 Some(("competition", id))
             } else {
-                let found = anyone.query_row([&name], |r| r.get(0)).optional()?.map(|id| ("person", id));
+                let same: Vec<(i32, Option<i32>)> =
+                    anyone.query_map([&name], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+                let cited_club = |p: &&(i32, Option<i32>)| p.1.is_some_and(|c| clubs.values().any(|v| v.0 == c));
+                let found = same.iter().find(cited_club).or(same.first()).map(|p| ("person", p.0));
                 if found.is_some() {
                     loose.push(links.len());
                 }
@@ -263,6 +290,72 @@ fn candidates(text: &str) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::candidates;
+    use crate::World;
+    use crate::game::Game;
+
+    #[test]
+    fn homonimos_abrem_a_pessoa_citada() {
+        let Some(path) = World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = std::env::temp_dir().join(format!("nextcm-news-links-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let new = crate::NewGame {
+            save_name: "Arquivo".into(),
+            first_name: "Victor".into(),
+            last_name: "Araujo".into(),
+            birth_date: None,
+            nation_id: None,
+            club_id: 7568,
+            leagues: Vec::new(),
+            start: Default::default(),
+            license: 0,
+            real_players: true,
+            masking: true,
+            experience: 0,
+            favourite_club: None,
+        };
+        let mut g = Game::create(&path, &dir, &new, 9).unwrap();
+        // Dois jogadores de fora com o mesmo nome, no Flamengo (o menos capaz) e noutro clube
+        const FLAMENGO: i32 = 3675;
+        let of = |g: &Game, club: i32, order: &str| -> i32 {
+            let sql = format!("SELECT id FROM people WHERE club_id = ? AND is_player = 1 ORDER BY ability {order}, id LIMIT 1");
+            g.world.conn.query_row(&sql, [club], |r| r.get(0)).unwrap()
+        };
+        let other: i32 = g
+            .world
+            .conn
+            .query_row(
+                "SELECT club_id FROM people WHERE is_player = 1 AND club_id NOT IN (7568, ?) ORDER BY ability DESC LIMIT 1",
+                [FLAMENGO],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let (weak, strong) = (of(&g, FLAMENGO, "ASC"), of(&g, other, "DESC"));
+        g.world.conn.execute("UPDATE people SET display_name = 'Xará Teste' WHERE id IN (?, ?)", [weak, strong]).unwrap();
+        let mut news = Vec::new();
+        for id in [weak, strong] {
+            let name = g.person_name(id).unwrap();
+            g.post_news_as("press", format!("Imprensa de olho em {name}"), String::new());
+            news.push(g.news[0].id);
+        }
+        let link = |g: &Game, n: i32| g.news_links(n).unwrap().into_iter().find(|l| l.text == "Xará Teste").unwrap().id;
+        assert_eq!([link(&g, news[0]), link(&g, news[1])], [weak, strong]);
+        // Também depois de gravar e abrir o jogo
+        g.save().unwrap();
+        let save = g.path.clone();
+        drop(g);
+        let g = Game::load(&save).unwrap();
+        assert_eq!([link(&g, news[0]), link(&g, news[1])], [weak, strong]);
+        // Um save 95, sem os códigos: ganha quem joga no clube citado
+        drop(g);
+        let old = "ALTER TABLE news DROP COLUMN people; UPDATE game SET version = 95";
+        rusqlite::Connection::open(&save).unwrap().execute_batch(old).unwrap();
+        let mut g = Game::load(&save).unwrap();
+        assert_eq!(link(&g, news[0]), strong);
+        let club = g.club(FLAMENGO).short_name;
+        g.news.iter_mut().find(|n| n.id == news[0]).unwrap().body = format!("Xará Teste, do {club}, avaliado em €700K.");
+        assert_eq!(link(&g, news[0]), weak);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn nomes_candidatos() {

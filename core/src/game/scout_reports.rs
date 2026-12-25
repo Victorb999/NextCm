@@ -60,7 +60,8 @@ impl Game {
         let lines: Vec<String> = rows
             .iter()
             .take(DIGEST_MAX)
-            .map(|(_, name, stars, pos, club)| {
+            .map(|(id, name, stars, pos, club)| {
+                self.cite(*id, name);
                 let club = club.map_or_else(|| "sem clube".to_string(), |c| self.club(c).short_name);
                 let pos = pos.as_deref().filter(|p| !p.is_empty()).map_or(String::new(), |p| format!("{p}, "));
                 format!("{name} ({pos}{club}): {stars} estrelas")

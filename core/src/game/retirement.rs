@@ -212,6 +212,7 @@ impl Game {
                 "INSERT OR IGNORE INTO retiring (person_id, announced, reason) VALUES (?, ?, ?)",
                 params![id, self.date, reason],
             )?;
+            self.cite(id, &name);
             if club == Some(self.club_id) {
                 ours.push((name, reason));
             } else if self.world_rep(id)? >= FAMOUS {
@@ -339,6 +340,7 @@ impl Game {
             {
                 heirs.push(heir);
             }
+            self.cite(id, &name);
             if club == Some(self.club_id) {
                 ours.push(match &staff {
                     Some(job) if job.1 => format!("{name} (fica no clube como {})", job.0),
@@ -364,7 +366,8 @@ impl Game {
             self.push_news(fresh, next_id, "jobs", "Fim de carreira".into(), format!("{} {verb}.", join_names(&famous)));
         }
         if !heirs.is_empty() {
-            for (id, _, _) in &heirs {
+            for (id, _, name) in &heirs {
+                self.cite(*id, name);
                 self.squads.states.entry(*id).or_default().reserve = true;
             }
             let names: Vec<String> = heirs.into_iter().map(|h| h.2).collect();

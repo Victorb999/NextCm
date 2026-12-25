@@ -59,10 +59,8 @@ struct Story {
     sale: Option<(i32, i32, i64)>,
     /// O jovem do treinador que promete: a notícia leva os botões Elogiar / Pedir calma.
     young: Option<i32>,
-}
-
-fn story(topic: &'static str, title: String, body: String) -> Story {
-    Story { topic, title, body, link: None, sale: None, young: None }
+    /// As pessoas citadas, tiradas já aqui: entre os casos sorteados há nomes repetidos.
+    people: Vec<(String, i32)>,
 }
 
 /// "7,4", como nas notas.
@@ -71,6 +69,11 @@ fn rating_text(r: f64) -> String {
 }
 
 impl Game {
+    fn story(&self, topic: &'static str, title: String, body: String) -> Story {
+        let people = self.cited_in(&title, &body);
+        Story { topic, title, body, link: None, sale: None, young: None, people }
+    }
+
     /// À noite: os desmentidos, a antiga estrela e, de vez em quando, uma especulação sobre o
     /// clube do treinador e outra do mundo.
     pub(super) fn rumours_day(&self, unemployed: bool, fresh: &mut Vec<NewsItem>, next_id: &mut i32) -> Result<()> {
@@ -92,6 +95,7 @@ impl Game {
         }
         for (s, quiet) in out {
             let mut n = self.news_item(*next_id, RUMOUR, s.title, s.body);
+            n.people = s.people;
             // As marcas para os motivos de insatisfação (`press_moods`) não ficam na notícia
             let mut link = s.link;
             if let Some(ids) = link.as_deref().and_then(|l| l.strip_prefix("signing:")) {
@@ -120,6 +124,8 @@ impl Game {
             fresh.push(n);
             *next_id += 1;
         }
+        // Os casos citam centenas de jogadores: não ficam para as notícias seguintes
+        self.cited.borrow_mut().clear();
         Ok(())
     }
 
@@ -193,7 +199,7 @@ impl Game {
     fn transfer_rumour(&self, person: i32, seller: i32, buyer: i32, fee: i64, rng: &mut ChaCha8Rng) -> Result<Story> {
         let name = self.person_name(person)?;
         let source = pick(rng, &["A imprensa", "Um jornal esportivo", "Uma rádio local", "Um site de notícias"]);
-        let mut s = story(
+        let mut s = self.story(
             "transfer",
             format!("Rumor sobre {name}"),
             format!(
@@ -221,7 +227,7 @@ impl Game {
                 // No clube do treinador, a resposta é dele (os botões); nos outros, o clube pede calma
                 let mine = club == self.club_id;
                 let calm = if mine { String::new() } else { format!("\n\nNo {team}, a palavra é calma: ele ainda tem muito a aprender.") };
-                let mut s = story(
+                let mut s = self.story(
                     "young",
                     format!("{name} promete"),
                     format!(
@@ -236,7 +242,7 @@ impl Game {
                 continue;
             }
             if r[..3].iter().all(|&x| x >= 7.5) {
-                out.push(story(
+                out.push(self.story(
                     "praise",
                     format!("{name} elogiado"),
                     format!(
@@ -252,7 +258,7 @@ impl Game {
                 } else {
                     format!("Um colunista de um jornal esportivo escreveu que {name} não tem nível para jogar no {team}.")
                 };
-                let mut s = story("ruthless", format!("Imprensa impiedosa com {name}"), body);
+                let mut s = self.story("ruthless", format!("Imprensa impiedosa com {name}"), body);
                 // Só no clube do treinador: espera que ele o defenda na coletiva
                 if club == self.club_id {
                     s.link = Some(format!("attacked:{id}"));
@@ -324,7 +330,7 @@ impl Game {
         for (target, seller, fee, starter) in targets {
             let name = self.person_name(target)?;
             let source = pick(rng, &["A imprensa", "Um jornal esportivo", "Uma rádio local", "Um site de notícias"]);
-            let mut s = story(
+            let mut s = self.story(
                 "signing",
                 format!("{team} de olho em {name}"),
                 format!(
@@ -350,7 +356,7 @@ impl Game {
             .optional()?;
         if let Some(v) = vacant {
             let v = self.club(v).short_name;
-            out.push(story(
+            out.push(self.story(
                 "job",
                 format!("{manager} conotado com lugar no {v}"),
                 format!("Correm rumores que {manager}, técnico do {team}, foi abordado pelo {v}, que procura um novo treinador."),
@@ -358,7 +364,7 @@ impl Game {
         }
         let confidence: i32 = self.world.conn.query_row("SELECT confidence FROM board WHERE id = 1", [], |r| r.get(0)).unwrap_or(50);
         if confidence < SHAKY {
-            out.push(story(
+            out.push(self.story(
                 "job",
                 format!("Futuro de {manager} em dúvida"),
                 format!("A imprensa garante que a Diretoria do {team} já sonda substitutos para {manager}, depois dos maus resultados."),
@@ -384,7 +390,7 @@ impl Game {
             } else {
                 format!("{name} disse a uma revista que não está feliz no {team} e que quer conversar com o técnico sobre o futuro.")
             };
-            out.push(story("unhappy", format!("{name} desanimado"), body));
+            out.push(self.story("unhappy", format!("{name} desanimado"), body));
         }
         self.form_stories(club, false, &mut out)?;
         Ok(out)
@@ -449,7 +455,7 @@ impl Game {
             let from = from[rng.next_u32() as usize % from.len()];
             if let Some((_, coach)) = self.coach_of(from)? {
                 let (v, from) = (self.club(v).short_name, self.club(from).short_name);
-                out.push(story(
+                out.push(self.story(
                     "job",
                     format!("{coach} conotado com lugar no {v}"),
                     format!("Correm rumores que {coach}, técnico do {from}, foi abordado pelo {v}."),
@@ -462,7 +468,7 @@ impl Game {
                 && let Some((_, coach)) = self.coach_of(c)?
             {
                 let team = self.club(c).short_name;
-                out.push(story("job", 
+                out.push(self.story("job", 
                     format!("{coach} à beira do despedimento"),
                     format!("A imprensa garante que {coach} tem os dias contados no {team}: a Diretoria estaria perdendo a paciência com os resultados."),
                 ));
@@ -489,7 +495,7 @@ impl Game {
                 self.bigger_club(&clubs, rep_of(club), &[club], rng)
             };
             let tail = interested.map_or_else(String::new, |i| format!("\n\nA notícia poderá interessar o {}.", self.club(i).short_name));
-            out.push(story("listed", 
+            out.push(self.story("listed", 
                 format!("{name} de saída do {team}"),
                 format!(
                     "O técnico do {team} aceitou pôr {name} na lista de transferências, a pedido do jogador.{asking} {name} exige jogar como titular no novo clube.{tail}"
@@ -519,7 +525,7 @@ impl Game {
         let name = self.person_name(person)?;
         let (team, buyer) = (self.club(club).short_name, self.club(buyer).short_name);
         Ok(Some(if club == self.club_id {
-            story(
+            self.story(
                 "denial",
                 format!("{buyer} desmente interesse em {name}"),
                 format!(
@@ -527,7 +533,7 @@ impl Game {
                 ),
             )
         } else {
-            story(
+            self.story(
                 "denial",
                 format!("{team} desmente transferência de {name}"),
                 format!("O {team} desmentiu os rumores de que {name} estaria de saída para o {buyer}: \"Ele não está à venda.\""),
@@ -575,26 +581,27 @@ impl Game {
             let home = nation_of(self.club_id);
             let rank = teams.iter().position(|t| nation_of(t.0) == home).unwrap_or(rng.next_u32() as usize % teams.len().clamp(1, 8));
             let Some(&(team, _)) = teams.get(rank) else { continue };
-            let legends: Vec<String> = self
+            let legends: Vec<(i32, String)> = self
                 .world
                 .conn
                 .prepare_cached(
-                    "SELECT display_name FROM people WHERE nation_id = ? AND international_apps >= 30
+                    "SELECT id, display_name FROM people WHERE nation_id = ? AND international_apps >= 30
                      AND (is_player = 0 OR id IN (SELECT person_id FROM retired)) ORDER BY international_apps DESC, id LIMIT 5",
                 )?
-                .query_map([nation_of(team)], |r| r.get(0))?
+                .query_map([nation_of(team)], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
             if legends.is_empty() {
                 continue;
             }
-            let legend = &legends[rng.next_u32() as usize % legends.len()];
+            let (id, legend) = &legends[rng.next_u32() as usize % legends.len()];
+            self.cite(*id, legend);
             let opinion = match rank {
                 0..=3 => "é uma das favoritas ao título",
                 4..=7 => "pode surpreender, mas não é favorita",
                 _ => "tem poucas hipóteses de lutar pelo título",
             };
             let (nation, cup) = (self.club(team).short_name, self.competition_name(comp));
-            return Ok(Some(story(
+            return Ok(Some(self.story(
                 "legend",
                 format!("A opinião de {legend}"),
                 format!("A antiga estrela {legend} afirmou que a seleção de {nation} {opinion} na {cup}."),
@@ -797,7 +804,7 @@ mod tests {
         let mut n = g.news_item(99_999, RUMOUR, fake.title.clone(), String::new());
         n.date = g.date.clone();
         g.news.insert(0, n);
-        let again = story("transfer", fake.title.clone(), String::new());
+        let again = g.story("transfer", fake.title.clone(), String::new());
         assert!(g.pick_story(vec![again], &mut rng).is_none());
         drop(g);
         let _ = std::fs::remove_dir_all(&dir);

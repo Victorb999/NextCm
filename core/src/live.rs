@@ -1928,13 +1928,13 @@ impl LiveMatch {
     }
 
     /// Marcadores de um lado: (nome, minuto).
-    pub fn scorers(&self, side: usize) -> Vec<(String, u8)> {
+    pub fn scorers(&self, side: usize) -> Vec<(i32, String, u8)> {
         self.goals
             .iter()
             .filter(|g| g.0 == side)
             .map(|&(_, m, id)| {
                 let name = self.teams[side].players.iter().find(|p| p.info.id == id).map_or_else(String::new, |p| p.prof.name.clone());
-                (name, m)
+                (id, name, m)
             })
             .collect()
     }

@@ -55,7 +55,7 @@ pub(super) fn lesser_role(role: &str) -> bool {
 /// Merece ganhar mais: dos 11 melhores, a ganhar menos desta parte da média dos 3 colegas de
 /// CA mais parecido (até 10 pontos).
 const PAID_SHARE: f64 = 0.5;
-const PAID_CA_GAP: i32 = 10;
+pub(super) const PAID_CA_GAP: i32 = 10;
 /// Dias depois de assinar (chegada ou renovação) antes de achar que merece ganhar mais.
 const PAID_AFTER_SIGNING: i32 = 180;
 /// Dias em que uma multa ou uma crítica a um amigo magoa; idade a partir da qual mandar o
