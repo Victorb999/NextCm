@@ -551,7 +551,8 @@ impl Game {
         let mut out: HashMap<i32, i32> = HashMap::new();
         for m in &self.matches {
             let pull = personality::continental_pull(m.competition_id);
-            if pull == 0 {
+            // Os jogos das temporadas passadas também estão em `matches`
+            if pull == 0 || crate::regulation::season_of(m.competition_id, &m.date) != self.current_season(m.competition_id) {
                 continue;
             }
             for c in [m.home_id, m.away_id] {
@@ -727,6 +728,11 @@ impl Game {
         Ok(uniform(&mut self.deal_rng(person, 0x21A1 ^ year)) < willingness::rival_move_chance(f.loyalty, requested))
     }
 
+    /// O salário que um clube da IA paga a um jogador do treinador.
+    fn sale_wage(&self, f: &Facts, buyer: i32) -> Result<i64> {
+        Ok(wage_demand(f.value.max(f.ca as i64 * 20_000), f.wage, self.wage_wealth(buyer)?, f.age))
+    }
+
     /// Os clubes da IA que podem fazer proposta por um jogador do treinador: um rival do clube só
     /// se o jogador aceitar ir para o rival (`joins_rival`, como nas compras do treinador).
     fn willing_buyers(&self, person: i32, f: &Facts, fits: Vec<i32>, as_loan: bool) -> Result<Vec<i32>> {
@@ -740,7 +746,7 @@ impl Game {
             } else {
                 self.world.club_preference(person, c)? == Some(false)
                     || (self.world.club_preference(person, c)? != Some(true)
-                        && personality::move_steps_down(&self.player_move(person, f.ca, f.age, f.ambition, self.club_id, c)?))
+                        && personality::move_steps_down(&self.transfer_move(person, f, self.club_id, c, self.sale_wage(f, c)?)?))
             };
             if refused {
                 continue;
@@ -1663,7 +1669,7 @@ impl Game {
                         )));
                     }
                     // O da troca também tem de querer ir: a mesma conta de quando é vendido
-                    if personality::move_steps_down(&self.player_move(x, xf.ca, xf.age, xf.ambition, self.club_id, seller)?) {
+                    if personality::move_steps_down(&self.transfer_move(x, &xf, self.club_id, seller, self.sale_wage(&xf, seller)?)?) {
                         return Err(Error::Invalid(format!(
                             "{} se recusa a entrar na troca: não quer ir para o {}, que vê como um passo atrás na carreira.",
                             self.person_name(x)?,
@@ -1980,7 +1986,12 @@ impl Game {
             // Não desce demais (pela Ambição), como quando é o treinador a comprar: quem passa a
             // jogar aceita um clube menor, e o jovem no banco ainda mais (4.0, item 20)
             let f = self.facts(o.person)?.ok_or_else(|| Error::Invalid("Jogador desconhecido.".into()))?;
-            let refuses = personality::move_steps_down(&self.player_move(o.person, f.ca, f.age, f.ambition, self.club_id, o.buyer)?);
+            let m = if o.kind == "loan" {
+                self.player_move(o.person, f.ca, f.age, f.ambition, self.club_id, o.buyer)?
+            } else {
+                self.transfer_move(o.person, &f, self.club_id, o.buyer, self.sale_wage(&f, o.buyer)?)?
+            };
+            let refuses = personality::move_steps_down(&m);
             if refuses {
                 self.set_status(o.id, "collapsed", None)?;
                 let body = format!(
@@ -2037,7 +2048,7 @@ Confirme até {}.",
             let until = self.execute_loan(o.person, self.club_id, o.buyer, &t)?;
             (format!("{name} emprestado"), format!("{name} vai jogar emprestado no {buyer} até {} ({}).", cm_date(&until), t.text()))
         } else {
-            let wage = wage_demand(f.value.max(f.ca as i64 * 20_000), f.wage, self.wage_wealth(o.buyer)?, f.age);
+            let wage = self.sale_wage(&f, o.buyer)?;
             let years = contract_years(f.age, &mut self.deal_rng(o.person, 0x5A1E));
             let kind = self.kind_of(o.buyer)?;
             // Um dos valiosos: a direção e os adeptos não gostam (antes de ele sair)
@@ -2843,7 +2854,7 @@ Confirme até {}.",
                 continue;
             }
             let buyer = fits[(rng.next_u64() % fits.len() as u64) as usize];
-            let wage = wage_demand(f.value.max(f.ca as i64 * 20_000), f.wage, self.wage_wealth(buyer)?, f.age);
+            let wage = self.sale_wage(&f, buyer)?;
             let years = contract_years(f.age, &mut rng);
             let starts = date::add_days(&ends, 1).unwrap_or_default();
             self.world.conn.execute(
@@ -4026,6 +4037,14 @@ Palmeiras fez uma nova proposta."
         let f = g.facts(bench).unwrap().unwrap();
         let m = g.player_move(bench, f.ca, f.age, f.ambition, FLAMENGO, PALMEIRAS).unwrap();
         assert_eq!(g.loan_refused(bench, &f, FLAMENGO, PALMEIRAS).unwrap().is_some(), personality::loan_refusal(&m).is_some());
+        // A liga e o salário só pesam na transferência
+        let t = g.transfer_move(bench, &f, FLAMENGO, 819, 2 * f.wage).unwrap();
+        assert!(m.league == 0 && m.wage_gain == 0.0 && t.league > 0 && t.wage_gain == 2.0);
+        // As continentais só contam na temporada em que se jogam
+        assert!(!g.continental_bonuses().is_empty());
+        let today = std::mem::replace(&mut g.date, "2040-10-01".into());
+        assert!(g.continental_bonuses().is_empty());
+        g.date = today;
         g.world
             .conn
             .execute("INSERT INTO preferences (person_id, kind, target_id, liked) VALUES (?, 'club', ?, 0)", [bench, PALMEIRAS])

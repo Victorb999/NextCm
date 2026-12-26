@@ -152,9 +152,7 @@ impl Game {
             None => {}
         }
         let Some(club) = from else { return Ok(None) };
-        let mut m = self.player_move(person, f.ca, f.age, f.ambition, club, self.club_id)?;
-        // Uma proposta muito boa (o dobro do salário) também faz a estrela descer
-        m.free |= f.wage > 0 && wage >= 2 * f.wage;
+        let m = self.transfer_move(person, f, club, self.club_id, wage)?;
         Ok(if personality::move_steps_down(&m) {
             Some(format!("{name} não tem interesse em ir para um clube menor."))
         } else if self.stays_in_europe(person, f, club)? {
@@ -164,6 +162,17 @@ impl Game {
         } else {
             None
         })
+    }
+
+    /// Recusa a proposta mas viria por mais dinheiro: o salário mínimo, até ao dobro do que ganha.
+    pub(super) fn lure_wage(&self, person: i32, f: &Facts, from: Option<i32>) -> Result<Option<i64>> {
+        for tenths in 11..=20 {
+            let wage = (f.wage * tenths + 9) / 10;
+            if f.wage > 0 && self.move_refusal(person, f, from, wage)?.is_none() {
+                return Ok(Some(wage));
+            }
+        }
+        Ok(None)
     }
 
     /// Proposta de contrato: função, salário semanal, prémio de assinatura e anos. Os limites
@@ -203,12 +212,16 @@ impl Game {
         let deal = if let Party::Transfer(o) | Party::Free(Some(o)) = &party { Some(o) } else { None };
         // Não desce para um clube muito menor (quanto mais ambicioso, menos aceita descer)
         let refuse = |text: String| ContractReply { accepted: false, over: true, pending: false, wage: 0, bonus: 0, years, text };
-        let why = match &party {
-            Party::Renewal => None,
-            // Emprestado ao treinador: compara com o clube dono, não com aquele onde já joga
-            Party::Transfer(_) => self.move_refusal(person, &f, self.loaned_in_from(person, &f)?.or(f.club), wage)?,
-            _ => self.move_refusal(person, &f, None, wage)?,
-        };
+        // Emprestado ao treinador: compara com o clube dono, não com aquele onde já joga
+        let from = if matches!(party, Party::Transfer(_)) { self.loaned_in_from(person, &f)?.or(f.club) } else { None };
+        let why = if matches!(party, Party::Renewal) { None } else { self.move_refusal(person, &f, from, wage)? };
+        // Por mais dinheiro viria: diz quanto e o negócio continua de pé
+        if why.is_some()
+            && let Some(ask) = self.lure_wage(person, &f, from)?
+        {
+            let text = format!("{name} só aceita ir para um clube menor com um salário bem maior do que ganha hoje.");
+            return Ok(ContractReply { accepted: false, over: false, pending: false, wage: ask, bonus, years, text });
+        }
         // A recusa desfaz o negócio com o clube dele: fica uma notícia com o motivo
         if let Some(text) = why {
             let deal = if let Party::Transfer(o) | Party::Free(Some(o)) = &party { Some(o.id) } else { None };

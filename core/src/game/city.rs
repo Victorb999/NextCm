@@ -224,7 +224,27 @@ impl Game {
             fame,
             to_rep: self.club_rep(to)?,
             free: listed || self.wants_out(person)?,
+            ..Default::default()
         })
+    }
+
+    /// Como `player_move`, numa transferência: contam também a liga e o salário oferecido (0 = nenhum).
+    pub(super) fn transfer_move(&self, person: i32, f: &super::deals::Facts, from: i32, to: i32, wage: i64) -> Result<personality::Move> {
+        Ok(personality::Move {
+            league: self.league_pull(to)? - self.league_pull(from)?,
+            wage_gain: if f.wage > 0 { wage as f64 / f.wage as f64 } else { 0.0 },
+            ..self.player_move(person, f.ca, f.age, f.ambition, from, to)?
+        })
+    }
+
+    /// O peso da liga do `club` numa transferência (sem reputação: 5, como no mercado da IA).
+    pub(super) fn league_pull(&self, club: i32) -> Result<i32> {
+        let rep: i32 = self.world.conn.query_row(
+            "SELECT COALESCE(k.reputation, 5) FROM clubs c LEFT JOIN competitions k ON k.id = c.division_id WHERE c.id = ?",
+            [club],
+            |r| r.get(0),
+        )?;
+        Ok(rep * personality::LEAGUE_PULL)
     }
 }
 

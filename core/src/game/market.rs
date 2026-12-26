@@ -1150,6 +1150,7 @@ impl Game {
         let bonus = self.continental_bonuses();
         let pull = |c: Option<i32>| c.and_then(|c| bonus.get(&c).copied()).unwrap_or(0);
         let buyer_pull = b.rep + pull(Some(club));
+        let league = self.league_pull(club)?;
         let attraction = self.city_attraction(club)?;
         let wealth = self.wage_wealth(club)?;
         // A contratação bombástica: um clube muito rico, de vez em quando
@@ -1222,8 +1223,11 @@ impl Game {
             if fan == Some(false) || taste.hated_by.contains(&l.id) {
                 continue;
             }
+            let value = if l.club.is_some() { l.value() } else { 0 };
+            let wage = wage_demand(value.max(l.ca as i64 * 20_000), l.wage, wealth, l.age);
+            let wage = if splurge { (wage as f64 * 1.2) as i64 } else { wage };
             // Vem de um clube muito maior? Não quer descer (o ambicioso ainda menos), a não ser
-            // para ser titular (o jovem no banco de um grande); a cidade pesa em quem vem de fora
+            // para ser titular (o jovem no banco de um grande); pesam a liga, o salário e a cidade
             if l.club.is_some() && fan.is_none() {
                 let weight = super::city::nation_weight(&market.nations, l.nation, b.nation);
                 let m = personality::Move {
@@ -1236,6 +1240,8 @@ impl Game {
                     fame: l.fame,
                     to_rep: b.rep,
                     free: market.listed.contains(&l.id) || market.requested.contains(&l.id),
+                    league: league - l.league_rep * personality::LEAGUE_PULL,
+                    wage_gain: if l.wage > 0 { wage as f64 / l.wage as f64 } else { 0.0 },
                 };
                 if personality::move_steps_down(&m) {
                     continue;
@@ -1255,7 +1261,6 @@ impl Game {
             {
                 continue;
             }
-            let value = if l.club.is_some() { l.value() } else { 0 };
             // As vontades do clube que vende e do jogador (`willingness`, as mesmas das propostas
             // do treinador): o listado sai por 90% e quase sempre; o titular custa mais 40%; o
             // indispensável, o acabado de chegar e a venda ao rival muito mais e raramente; um
@@ -1292,8 +1297,6 @@ impl Game {
             // Na bombástica o prémio já paga a resistência do clube: conta o maior dos dois (o
             // produto dava negócios de €480M)
             let fee = (value as f64 * if splurge { price.max(premium) } else { price }) as i64;
-            let wage = wage_demand(value.max(l.ca as i64 * 20_000), l.wage, wealth, l.age);
-            let wage = if splurge { (wage as f64 * 1.2) as i64 } else { wage };
             // Para o rival do seu clube vai pouco (o leal quase nunca) e pede mais salário
             let to_rival = l.club.is_some_and(|c| market.is_rival(club, c));
             let wage = if to_rival {

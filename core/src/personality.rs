@@ -101,6 +101,14 @@ pub const ELITE_FAME: i32 = 180;
 pub const ELITE_REP: i32 = 9000;
 pub const VETERAN_AGE: i32 = 31;
 
+/// Numa transferência (não no empréstimo), cada ponto de reputação da liga pesa isto no clube: da
+/// Série A italiana (17) para a Premier (20), +600 (pedido de 25/12).
+pub const LEAGUE_PULL: i32 = 200;
+/// Um salário maior faz aceitar descer mais: até isto, com o dobro do que ganha (pedido de 25/12).
+pub const MONEY_SLACK: f64 = 1500.0;
+/// A partir daqui (vezes o salário atual), a proposta é tão boa que a estrela desce como todos.
+pub const GREAT_WAGE: f64 = 2.0;
+
 /// Uma mudança de clube vista pelo jogador: os pesos dos clubes (`Game::club_pull`, com a
 /// cidade já somada ao de destino) e se joga num e no outro.
 #[derive(Debug, Clone, Copy, Default)]
@@ -116,8 +124,12 @@ pub struct Move {
     /// Reputação mundial do jogador (0–200) e a reputação do clube de destino (sem bónus).
     pub fame: i32,
     pub to_rep: i32,
-    /// Sai à vontade: à venda, insatisfeito ou com uma proposta muito boa.
+    /// Sai à vontade: à venda ou insatisfeito.
     pub free: bool,
+    /// O peso da liga nova menos o da atual ([`LEAGUE_PULL`]); 0 num empréstimo.
+    pub league: i32,
+    /// O salário oferecido sobre o atual (0 = sem proposta).
+    pub wage_gain: f64,
 }
 
 /// Ir do clube com o peso `from` para o com `to` é descer demais para este jogador. O peso é a
@@ -126,14 +138,16 @@ pub struct Move {
 /// folga de quem passa a jogar e o aperto das estrelas.
 pub fn move_steps_down(m: &Move) -> bool {
     // Pela fama, titular ou não: o reserva mediano de um grande tem pouca e desce como todos
-    let star = !m.free && m.age < VETERAN_AGE;
-    if star && m.fame >= ELITE_FAME && m.to_rep < ELITE_REP && m.from > m.to {
+    let star = !m.free && m.wage_gain < GREAT_WAGE && m.age < VETERAN_AGE;
+    let to = m.to + m.league;
+    if star && m.fame >= ELITE_FAME && m.to_rep < ELITE_REP && m.from > to {
         return true;
     }
     let fame = if star { ((m.fame - FAME_FROM) as f64 / (200 - FAME_FROM) as f64).clamp(0.0, 1.0) } else { 0.0 };
     let margin = (step_down(m.ambition) as f64 * (1.0 - 0.95 * fame)) as i32;
     let slack = if m.plays_there && !m.plays_now { PLAY_SLACK + if m.age <= YOUNG_AGE { YOUNG_SLACK } else { 0 } } else { 0 };
-    m.from > m.to + slack + margin
+    let money = (MONEY_SLACK * (m.wage_gain - 1.0).clamp(0.0, 1.0)) as i32;
+    m.from > to + slack + margin + money
 }
 
 /// Porque um jogador recusa ir emprestado.
@@ -356,6 +370,23 @@ mod tests {
         let bench = Move { plays_now: false, plays_there: true, ..star };
         assert!(move_steps_down(&Move { to_rep: 7500, ..bench }));
         assert!(!move_steps_down(&Move { fame: 120, to: 8500, to_rep: 7500, ..bench }));
+    }
+
+    #[test]
+    fn league_and_money_ease_stepping_down() {
+        // De um clube 2500 maior, titular: recusa; a liga melhor ou o salário fazem aceitar
+        let m = Move { from: 7000, to: 4500, ambition: 12.0, age: 26, plays_now: true, plays_there: true, ..Default::default() };
+        assert!(move_steps_down(&m));
+        assert!(!move_steps_down(&Move { league: 5 * LEAGUE_PULL, ..m }));
+        assert!(!move_steps_down(&Move { wage_gain: 1.7, ..m }));
+        assert!(move_steps_down(&Move { wage_gain: 1.5, ..m }));
+        // Acima do dobro não aceita mais; ganhar menos não piora; a liga pior afasta
+        assert!(move_steps_down(&Move { from: 8000, wage_gain: 9.0, ..m }));
+        assert!(!move_steps_down(&Move { from: 6000, wage_gain: 0.5, ..m }));
+        assert!(move_steps_down(&Move { from: 6000, league: -LEAGUE_PULL, ..m }));
+        // A estrela só com o dobro
+        let star = Move { fame: 190, wage_gain: 1.9, from: 6500, ..m };
+        assert!(move_steps_down(&star) && !move_steps_down(&Move { wage_gain: 2.0, ..star }));
     }
 
     #[test]

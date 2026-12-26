@@ -431,10 +431,20 @@ impl Game {
             None => false,
         };
         let free = facts.as_ref().is_some_and(|f| f.is_free());
+        // Pelo mesmo salário não vem, mas por um bem maior sim
+        let lured = unwilling
+            && !loaned_in
+            && match &facts {
+                Some(f) => self.lure_wage(person, f, f.club)?.is_some(),
+                None => false,
+            };
+        let unwilling = unwilling && !lured;
         lines.push(if loaned_in && unwilling {
             format!("{scout_name} acha que {first} não quer ficar no nosso clube em definitivo.")
         } else if loaned_in {
             format!("{scout_name} acha que {first} aceitaria ficar no nosso clube em definitivo.")
+        } else if lured {
+            format!("{scout_name} acha que {first} só viria para o nosso clube por um salário bem maior.")
         } else if unwilling {
             format!("{scout_name} acha que {first} não tem a menor intenção de vir para o nosso clube neste momento.")
         } else {
