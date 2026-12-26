@@ -126,17 +126,19 @@ impl Game {
     fn player_moves(&self, club: i32, view: &str, start: &str, end: &str) -> Result<(Vec<MoveRow>, Option<i64>)> {
         let (side, kinds) = match view {
             "in" => ("to_club", "'transfer', 'free'"),
-            "out" => ("from_club", "'transfer', 'free', 'release'"),
+            "out" => ("from_club", "'transfer', 'free', 'release', 'expired'"),
             "loan_in" => ("to_club", "'loan'"),
             _ => ("from_club", "'loan'"),
         };
         let other = if side == "to_club" { "from_club" } else { "to_club" };
+        // Os contratos acabam no fim da época (30/6 ou 20/12): essas saídas são da época que começa
         let rows: Vec<(String, i32, Option<i32>, i64, String)> = self
             .world
             .conn
             .prepare(&format!(
                 "SELECT date, person_id, {other}, fee, kind FROM transfers
-                 WHERE {side} = ?1 AND date >= ?2 AND date < ?3 AND kind IN ({kinds}) ORDER BY date, id"
+                 WHERE {side} = ?1 AND date(date, IIF(kind = 'expired', '+12 days', '+0 days')) >= ?2
+                   AND date(date, IIF(kind = 'expired', '+12 days', '+0 days')) < ?3 AND kind IN ({kinds}) ORDER BY date, id"
             ))?
             .query_map(params![club, start, end], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
             .collect::<rusqlite::Result<_>>()?;
@@ -153,6 +155,7 @@ impl Game {
                 value: match kind.as_str() {
                     "loan" => "Empréstimo".into(),
                     "release" => "Dispensado".into(),
+                    "expired" => "Fim de contrato".into(),
                     _ if fee > 0 => money_text(fee),
                     // Sem valor e de outro clube: entrou numa troca
                     "transfer" => "Troca".into(),
@@ -283,6 +286,16 @@ mod tests {
         let loans = g.club_moves(6271, "loan_out", None).unwrap();
         assert_eq!((loans.rows.len(), loans.rows[0].value.as_str()), (1, "Empréstimo"));
         assert_eq!(g.club_moves(6271, "staff_in", None).unwrap().rows.len(), 1);
+        // O contrato que acabou a 30/6 aparece nas saídas da época que começa a 1/7
+        g.world
+            .conn
+            .execute(
+                "INSERT INTO transfers (date, person_id, from_club, to_club, fee, kind) VALUES (?, 6, 6271, NULL, 0, 'expired')",
+                [format!("{}-06-30", &today[..4])],
+            )
+            .unwrap();
+        let out = g.club_moves(6271, "out", None).unwrap();
+        assert!(out.rows.iter().any(|r| r.person_id == 6 && r.value == "Fim de contrato"), "{:?}", out.rows.len());
         assert!(g.club_moves(6271, "future", None).unwrap().rows.is_empty());
         assert!(g.club_moves(6271, "x", None).is_err());
         drop(g);

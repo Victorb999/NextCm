@@ -229,7 +229,9 @@ pub use training::{AreaStrength, CoachAreas, TrainingPlan, TrainingView};
 /// 91: o que a torcida achou das chegadas e saídas (`fan_moves`), 5.0 item 9.
 /// 92: os jogadores-modelo dos técnicos (`player_models`), do banco.
 /// 96: os códigos das pessoas que cada notícia cita (`news.people`).
-pub const SAVE_VERSION: i32 = 96;
+/// 97: o clube conhece por um ano quem saiu do elenco (`knowledge`); saídas por fim de contrato em
+/// `transfers`; o orçamento conta a TV da liga.
+pub const SAVE_VERSION: i32 = 97;
 
 /// Save 49: cada instrução individual passa do jogador para a posição dele no onze (quem não
 /// estava no onze perde-as) e a coluna `person_id` passa a `slot`.
@@ -1544,6 +1546,7 @@ impl Game {
         }
         // Orçamento de salários com margem (8/11): revisto já, sem esperar pela janela
         let budgets_v53 = version == 52;
+        let budgets_v97 = version < 97;
         if version == 52 {
             world.conn.execute("UPDATE game SET version = 53", [])?;
             version = 53;
@@ -1811,6 +1814,13 @@ impl Game {
             world.conn.execute("UPDATE game SET version = 96", [])?;
             version = 96;
         }
+        // Save 97: quem jogou pelo clube no último ano e já saiu continua conhecido
+        if version == 96 {
+            world.conn.execute_batch(scouting::KNOW_LEAVERS)?;
+            world.conn.execute_batch(scouting::LOG_EXPIRED)?;
+            world.conn.execute("UPDATE game SET version = 97", [])?;
+            version = 97;
+        }
         if version != SAVE_VERSION {
             return Err(Error::Invalid(format!(
                 "Jogo salvo numa versão diferente do NextCM (formato {version}, esperado {SAVE_VERSION})."
@@ -2038,7 +2048,7 @@ impl Game {
         if reserves_v51 {
             game.migrate_reserves()?;
         }
-        if budgets_v53 && !game.sacked() {
+        if (budgets_v53 || budgets_v97) && !game.sacked() {
             game.refresh_budgets()?;
             game.unsaved = true;
         }

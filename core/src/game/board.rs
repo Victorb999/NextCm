@@ -212,7 +212,7 @@ impl Game {
     /// `CASH_KEPT` das receitas (revista ao chegar e no começo de cada época).
     fn season_reserve(&self) -> Result<i64> {
         let cash: i64 = self.world.conn.query_row("SELECT COALESCE(cash, 0) FROM clubs WHERE id = ?", [self.club_id], |r| r.get(0))?;
-        let free = (CASH_GIVEN * (cash as f64 - CASH_KEPT * self.club_base(self.club_id)?)).max(0.0) as i64;
+        let free = (CASH_GIVEN * (cash as f64 - CASH_KEPT * self.season_income(self.club_id)?)).max(0.0) as i64;
         Ok(if cash > 0 { cash - start_funds(free) } else { cash })
     }
 
@@ -227,7 +227,7 @@ impl Game {
     /// Os fundos antes da troca do treinador (podem ser negativos); `None` com dívidas grandes
     /// ou proibido de contratar.
     fn base_funds(&self) -> Result<Option<i64>> {
-        let base = self.club_base(self.club_id)?;
+        let base = self.season_income(self.club_id)?;
         let (cash, reserve): (i64, i64) = self.world.conn.query_row(
             "SELECT COALESCE((SELECT cash FROM clubs WHERE id = ?), 0), budget_reserve FROM board WHERE id = 1",
             [self.club_id],
@@ -246,9 +246,10 @@ impl Game {
 
     /// A folha permitida pela direção, sem a troca do treinador.
     fn wage_allowed(&self, bill: i64) -> Result<i64> {
-        let base = self.club_base(self.club_id)?;
+        let base = self.season_income(self.club_id)?;
+        let cap = base * crate::finance::wage_share(self.division_of(self.club_id)?) / 52.0;
         let grow = (bill as f64 * WAGE_GROWTH).max(base * WAGE_TARGET / 52.0);
-        Ok((grow.min(self.wage_cap(self.club_id)?) as i64).max(bill))
+        Ok((grow.min(cap) as i64).max(bill))
     }
 
     fn wage_bill(&self) -> Result<i64> {

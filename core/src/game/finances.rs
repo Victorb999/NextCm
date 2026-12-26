@@ -112,6 +112,12 @@ impl Game {
         Ok(base)
     }
 
+    /// As receitas que a direção espera na época ([`finance::season_income`]).
+    pub(super) fn season_income(&self, club: i32) -> Result<f64> {
+        let tv = self.monthly_tv(club, &mut HashMap::new())?;
+        Ok(finance::season_income(self.club_base(club)?, Some(tv * 12.0 / finance::TV_SHARE)))
+    }
+
     /// Época nova: as receitas dos clubes deste tipo de época voltam a ser calculadas (quem subiu
     /// ou desceu muda de liga).
     pub(super) fn reset_bases(&self, kind: regulation::SeasonKind) -> Result<()> {
@@ -427,7 +433,7 @@ impl Game {
             cash,
             funds,
             wage_bill,
-            expected_revenue: finance::round_money(self.club_base(club)?),
+            expected_revenue: finance::round_money(self.season_income(club)?),
             season: regulation::season_label(division, season),
             income,
             expenses,

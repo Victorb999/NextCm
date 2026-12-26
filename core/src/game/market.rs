@@ -315,7 +315,7 @@ pub struct TransferItem {
     pub to: Option<ClubRef>,
     #[ts(type = "number")]
     pub fee: i64,
-    /// "transfer", "free", "loan", "return", "release" ou "agreement" (acordo da IA à espera da assinatura)
+    /// "transfer", "free", "loan", "return", "release", "expired" ou "agreement" (acordo da IA à espera da assinatura)
     pub kind: String,
 }
 

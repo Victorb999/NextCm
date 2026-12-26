@@ -1267,6 +1267,12 @@ fn apply_club(world: &World, c: &EditorClub) -> Result<()> {
                 crate::finance::club_revenue(c.id, rep, division)
             }
         };
+        let league_mean: Option<f64> = tx.query_row(
+            "SELECT AVG(e.base) FROM clubs c JOIN club_economy e ON e.club_id = c.id WHERE c.division_id = (SELECT division_id FROM clubs WHERE id = ?)",
+            [c.id],
+            |r| r.get(0),
+        )?;
+        let base = crate::finance::season_income(base, league_mean);
         let shift: i64 = tx.query_row("SELECT wage_shift FROM board WHERE id = 1", [], |r| r.get(0))?;
         let reserve = c.cash + (crate::game::SEASON_FUNDS * base) as i64 - shift * crate::game::SHIFT_WEEKS - new;
         tx.execute("UPDATE board SET transfer_budget = ?, budget_reserve = ? WHERE id = 1", rusqlite::params![new, reserve])?;

@@ -16,6 +16,22 @@ use crate::{Error, Result, date};
 
 /// Dias que dura o conhecimento de um jogador observado.
 pub(super) const KNOWN_DAYS: i32 = 365;
+/// Save 97: quem jogou pelo clube do treinador fica conhecido um ano desde o último jogo.
+pub(super) const KNOW_LEAVERS: &str = "
+INSERT INTO knowledge (person_id, until)
+SELECT m.person_id, date(MAX(m.date), '+365 days') FROM player_matches m JOIN game g ON g.club_id = m.club
+WHERE m.date >= date(g.date, '-365 days') GROUP BY m.person_id
+ON CONFLICT (person_id) DO UPDATE SET until = MAX(until, excluded.until);";
+/// Save 97: as saídas por fim de contrato do último ano, que não ficavam registadas (com a data do
+/// último 30/6, ou do último jogo se foi depois).
+pub(super) const LOG_EXPIRED: &str = "
+INSERT INTO transfers (date, person_id, from_club, to_club, fee, kind)
+SELECT MAX(l.day, (CAST(substr(l.today, 1, 4) AS INTEGER) - (substr(l.today, 6) < '06-30')) || '-06-30'), l.id, l.club, NULL, 0, 'expired'
+FROM (SELECT p.id, g.club_id AS club, g.date AS today, MAX(m.date) AS day
+      FROM game g JOIN player_matches m ON m.club = g.club_id AND m.date >= date(g.date, '-365 days')
+      JOIN people p ON p.id = m.person_id AND p.club_id IS NULL AND p.is_player = 1 GROUP BY p.id) l
+WHERE NOT EXISTS (SELECT 1 FROM retired r WHERE r.person_id = l.id)
+  AND NOT EXISTS (SELECT 1 FROM transfers t WHERE t.person_id = l.id AND t.from_club = l.club AND t.date >= l.day);";
 /// Reputação (mundial ou actual) a partir da qual um jogador é conhecido em parte em qualquer
 /// lado, e a reputação actual que chega no mesmo continente (escala do banco: 0–200).
 const FAMOUS_WORLD: i32 = 150;
@@ -235,6 +251,14 @@ impl Game {
             .query_map([&self.date], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         let until = date::add_days(&self.date, KNOWN_DAYS).unwrap_or_default();
+        // O elenco de hoje: quem sair, por qualquer caminho, continua conhecido durante um ano
+        self.world
+            .conn
+            .prepare_cached(
+                "INSERT INTO knowledge (person_id, until) SELECT id, ?1 FROM people WHERE club_id = ?2 AND is_player = 1
+                 ON CONFLICT (person_id) DO UPDATE SET until = MAX(until, ?1)",
+            )?
+            .execute(params![until, self.club_id])?;
         for (person, scout) in due {
             self.world.conn.execute("DELETE FROM scouting WHERE person_id = ?", [person])?;
             self.world.conn.execute("INSERT OR REPLACE INTO knowledge (person_id, until) VALUES (?, ?)", params![person, until])?;
@@ -412,6 +436,20 @@ mod tests {
         let (mut fresh, mut id) = (Vec::new(), 1000);
         g.scouting_day(&mut fresh, &mut id).unwrap();
         assert_eq!(g.knowledge(far).unwrap(), Knowledge::Known);
+        // Quem sai do elenco continua conhecido durante um ano
+        g.world.conn.execute("UPDATE people SET club_id = NULL, contract_expires = NULL WHERE id = ?", [mine]).unwrap();
+        assert_eq!(g.knowledge(mine).unwrap(), Knowledge::Known, "acabou de sair");
+        let today = std::mem::take(&mut g.date);
+        g.date = date::add_days(&today, KNOWN_DAYS + 1).unwrap();
+        assert_ne!(g.knowledge(mine).unwrap(), Knowledge::Known, "um ano depois, já esqueceu");
+        g.date = today;
+        // Save antigo: vale quem jogou pelo clube no último ano
+        g.world.conn.execute("DELETE FROM knowledge WHERE person_id = ?", [mine]).unwrap();
+        let sql = "INSERT INTO player_matches (person_id, fixture, date, competition, club, rating, goals, assists)
+                   SELECT ?, 1, date, 65, club_id, 7, 0, 0 FROM game";
+        g.world.conn.execute(sql, [mine]).unwrap();
+        g.world.conn.execute_batch(KNOW_LEAVERS).unwrap();
+        assert_eq!(g.knowledge(mine).unwrap(), Knowledge::Known, "migração");
         let news = fresh.iter().find(|n| n.link.as_deref() == Some(&format!("scout:{far}"))).expect("a mensagem do relatório");
         assert!(news.title.contains("conclui relatório") && news.body.contains('★'), "{}", news.body);
         // O cartão completo fica no perfil, com as partes do FM08

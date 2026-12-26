@@ -176,6 +176,13 @@ pub fn club_revenue(club: i32, reputation: i32, division: Option<i32>) -> f64 {
     }
 }
 
+/// O que o clube deve receber numa época: a TV é igual para todos na liga (`league_mean`: a média
+/// das receitas de referência dela), por isso quem está abaixo da média, como quem acabou de subir,
+/// recebe mais do que a referência dele.
+pub fn season_income(base: f64, league_mean: Option<f64>) -> f64 {
+    base.max(base * (1.0 - TV_SHARE) + league_mean.unwrap_or(base) * TV_SHARE)
+}
+
 /// A receita real cresce (ou cai) com a reputação do clube desde o começo do jogo: × (hoje ÷
 /// partida)², entre `GROWTH_MIN` e `GROWTH_MAX` (marco 4.9). Quem segue a curva já anda com ela.
 const GROWTH_MIN: f64 = 0.6;
@@ -436,6 +443,15 @@ mod tests {
         assert!(club_wealth(379, 100e6, Some(196)) > 2.0 * club_wealth(-1, 100e6, Some(196)));
         // Fora da tabela, ninguém fatura mais do que o 30.º da Money League
         assert!(club_revenue(-1, 9000, Some(46)) <= OUTSIDE_TABLE_MAX);
+    }
+
+    #[test]
+    fn a_promoted_club_counts_the_league_tv() {
+        // O Stockport na Premier: €27M de referência, numa liga com média de €388M
+        let v = season_income(27e6, Some(388e6));
+        assert!((115e6..120e6).contains(&v), "{v}");
+        assert_eq!(season_income(800e6, Some(388e6)), 800e6, "os grandes ficam como estavam");
+        assert_eq!(season_income(27e6, None), 27e6);
     }
 
     #[test]

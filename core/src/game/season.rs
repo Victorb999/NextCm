@@ -643,6 +643,9 @@ impl Game {
                     self.world
                         .conn
                         .execute("UPDATE people SET club_id = NULL, club_job = NULL, contract_expires = NULL WHERE id = ?", [r.id])?;
+                    if !start {
+                        self.log_transfer(r.id, Some(club), None, 0, "expired")?;
+                    }
                     if wanted {
                         refused.push((r.rep, r.id, r.name.clone(), club));
                         said_no.push(r.name);
