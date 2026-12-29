@@ -3,6 +3,21 @@
 Uma secção por versão, da mais nova para a mais antiga. A tela Sobre do jogo e as notas
 das Releases no GitHub saem deste ficheiro.
 
+## 0.1.0 beta 6
+
+- **Técnicos mais realistas**: histórico, estilo de jogo, favoritos e contratações no nível de cada um
+- **Renovação do treinador**: contraproposta avisa na hora, teto maior e motivo da ausência
+- **Playoff de acesso na Inglaterra**, com desempate por saldo e a vaga garantida avisada
+- **Novas ligas**: League One, League Two e Série C italiana
+- Botão **Cancelar Negócio** nas vendas e empréstimos acordados
+- Editor de saves com idade e posições, e atributos completos
+- Teto de folha por liga; pré-contratos fora do mercado da IA
+- Torcida por assunto, e emprestados podem ser contratados em definitivo
+- Quem saiu do clube continua conhecido; fim de contrato aparece nas Saídas
+- Aviso de gol na partida, goleiro cansa menos e notícias com homônimos
+- Pré-Jogo e Palestra abrem sem demora
+- Disputa de pênaltis legível e classificação sem rolagem
+
 ## 0.1.0 beta 5
 
 - **Contrato do treinador**: renovação negociada, saída no fim e técnicos da IA que renovam ou saem
