@@ -189,8 +189,11 @@ impl Game {
             let sums: Vec<(i32, f64)> = self
                 .world
                 .conn
-                .prepare_cached(&format!("SELECT {side}, SUM(xg) FROM {table} WHERE fixture = ? GROUP BY {side}"))?
-                .query_map([m.id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                // Com o clube e a data vai pelo índice: `player_matches` não tem um por jogo e lia a tabela toda
+                .prepare_cached(&format!(
+                    "SELECT {side}, SUM(xg) FROM {table} WHERE fixture = ? AND {side} IN (?, ?) AND date = ? GROUP BY {side}"
+                ))?
+                .query_map(rusqlite::params![m.id, m.home_id, m.away_id, m.date], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
             if sums.is_empty() {
                 continue;
