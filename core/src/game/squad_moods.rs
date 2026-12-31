@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use super::Game;
 use super::unhappy::Unhappy;
@@ -102,8 +102,16 @@ pub(super) struct MoodContext {
     attraction: i32,
     banned: bool,
     pub(super) starters: HashSet<i32>,
+    /// Os titulares do último jogo (o onze de verdade, que pode fugir aos 10 melhores de `starters`).
+    lineup: HashSet<i32>,
     /// id, linha, CA, salário e idade de cada um do elenco.
     squad: Vec<(i32, i32, i32, i64, i32)>,
+    /// A posição de cada um (e se é polivalente), os jogos na época e os da equipa.
+    pos: HashMap<i32, PosInfo>,
+    played: HashMap<i32, i64>,
+    club_games: i64,
+    /// Os da equipa de reservas (não contam como rivais).
+    reserve: HashSet<i32>,
     /// Do elenco com motivos pessoais (da semana passada).
     unhappy: i64,
     /// Expulsões de cada um nos últimos dias, o total e as multas.
@@ -165,13 +173,46 @@ impl Game {
             }
             None => None,
         };
+        // A posição de cada um (ver `pos_info`) e os jogos desta época, pelo calendário do ano
+        let season = format!("{}-01-01", &self.date[..4]);
+        let pos_rows = conn
+            .prepare(&format!(
+                "SELECT p.id, COALESCE(pl.pos_goalkeeper, 1), COALESCE(pl.pos_sweeper, 1), COALESCE(pl.pos_defender, 1),
+                        COALESCE(pl.pos_wing_back, 1), COALESCE(pl.pos_defensive_midfielder, 1), COALESCE(pl.pos_midfielder, 1),
+                        COALESCE(pl.pos_attacking_midfielder, 1), COALESCE(pl.pos_attacker, 1), COALESCE(pl.pos_right_side, 1),
+                        COALESCE(pl.pos_left_side, 1), COALESCE(pl.pos_central, 1)
+                 FROM people p JOIN players pl ON pl.person_id = p.id WHERE p.id IN ({ids})"
+            ))?
+            .query_map([], |r| {
+                let g: Vec<i64> = (1..=11).map(|i| r.get::<_, i64>(i)).collect::<rusqlite::Result<_>>()?;
+                Ok((r.get::<_, i32>(0)?, pos_info(&g)))
+            })?
+            .collect::<rusqlite::Result<HashMap<i32, PosInfo>>>()?;
+        let club_games: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT fixture) FROM player_matches WHERE club = ? AND date >= ?",
+            params![club, season],
+            |r| r.get(0),
+        )?;
+        let played: HashMap<i32, i64> = conn
+            .prepare(&format!(
+                "SELECT person_id, COUNT(DISTINCT fixture) FROM player_matches WHERE person_id IN ({ids}) AND club = ? AND date >= ?
+                 GROUP BY person_id"
+            ))?
+            .query_map(params![club, season], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let reserve: HashSet<i32> = squad.iter().filter(|p| self.squads.state(p.id).reserve).map(|p| p.id).collect();
         Ok(MoodContext {
             role_check,
+            pos: pos_rows,
+            played,
+            club_games,
+            reserve,
             coach,
             assistants,
             attraction: self.city_attraction(club)?,
             banned: self.fair_play_banned(club)?,
             starters: self.starters_of(club)?.into_iter().map(|s| s.id).collect(),
+            lineup: self.last_lineup_starters(club)?,
             squad: squad.iter().map(|p| (p.id, p.line, p.ca, p.wage, p.age)).collect(),
             unhappy,
             reds_total: reds.values().sum(),
@@ -306,8 +347,24 @@ impl Game {
 
     /// As queixas novas do clube de um jogador (ligadas e desligadas por `mood_reasons`).
     pub(super) fn club_moods(&self, p: &Unhappy, ctx: &MoodContext) -> Result<Vec<(&'static str, bool)>> {
-        let starter = ctx.starters.contains(&p.id);
-        let rivals = ctx.squad.iter().filter(|m| m.0 != p.id && m.1 == p.line && m.2 >= p.ca && !ctx.starters.contains(&m.0)).count();
+        let titular = |id: i32| ctx.starters.contains(&id) || ctx.lineup.contains(&id);
+        let starter = titular(p.id);
+        // Rival: outro da mesma posição (não polivalente, não da equipa de reservas), fora do
+        // onze, com o mesmo CA ou mais e com pelo menos um terço dos jogos da equipa na época
+        let key = ctx.pos.get(&p.id).map(|q| q.key);
+        let rivals = ctx
+            .squad
+            .iter()
+            .filter(|m| {
+                m.0 != p.id
+                    && m.2 >= p.ca
+                    && !titular(m.0)
+                    && !ctx.reserve.contains(&m.0)
+                    && ctx.pos.get(&m.0).is_some_and(|q| !q.versatile && Some(q.key) == key)
+                    && ctx.club_games > 0
+                    && ctx.played.get(&m.0).copied().unwrap_or(0) * 3 >= ctx.club_games
+            })
+            .count();
         let reds = ctx.reds.get(&p.id).copied().unwrap_or(0);
         Ok(vec![
             ("club_competition", !starter && p.age >= 20 && p.rank < 18 && rivals >= COMPETITION_RIVALS),
@@ -328,9 +385,35 @@ impl Game {
         self.set_unhappy(person, "manager_unhappy", count >= MANAGER_UNHAPPY)
     }
 
+    /// Os titulares do último jogo do clube (vazio se ainda não jogou).
+    fn last_lineup_starters(&self, club: i32) -> Result<HashSet<i32>> {
+        let json: Option<String> =
+            self.world.conn.query_row("SELECT selection FROM last_lineups WHERE club_id = ?", [club], |r| r.get(0)).optional()?;
+        Ok(json.map(|j| lineup_ids(&j)).unwrap_or_default())
+    }
+
     fn person_club(&self, person: i32) -> Result<i32> {
         Ok(self.world.conn.prepare_cached("SELECT COALESCE(club_id, 0) FROM people WHERE id = ?")?.query_row([person], |r| r.get(0))?)
     }
+}
+
+/// A posição principal de um jogador (função e lado, índices de `pos_info`) e se é polivalente.
+#[derive(Clone, Copy)]
+pub(super) struct PosInfo {
+    key: (usize, usize),
+    versatile: bool,
+}
+
+/// Lê as notas de `g`: as 8 funções (goleiro, líbero, defesa, ala, volante, meio, meia, atacante)
+/// e os 3 lados (direito, esquerdo, central). Polivalente: 15 ou mais em 3 funções.
+fn pos_info(g: &[i64]) -> PosInfo {
+    let first_max = |v: &[i64]| (0..v.len()).max_by_key(|&i| (v[i], std::cmp::Reverse(i))).unwrap_or(0);
+    PosInfo { key: (first_max(&g[..8]), first_max(&g[8..11])), versatile: g[..8].iter().filter(|&&v| v >= 15).count() >= 3 }
+}
+
+/// Os ids dos titulares numa escalação guardada (JSON de `Selection`); vazio se não se lê.
+fn lineup_ids(json: &str) -> HashSet<i32> {
+    serde_json::from_str::<crate::tactics::Selection>(json).map(|s| s.starters.into_iter().flatten().collect()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -340,6 +423,38 @@ mod tests {
 
     const PALMEIRAS: i32 = 7568;
     const FLAMENGO: i32 = 3675;
+
+    #[test]
+    fn pos_info_takes_the_main_position_and_versatility() {
+        // Ala esquerdo (ala 18, lado esquerdo 17) e nada mais: posição (3, 1), não polivalente
+        let ala = [1, 1, 8, 18, 5, 9, 9, 6, 2, 17, 2];
+        assert!(pos_info(&ala).key == (3, 1) && !pos_info(&ala).versatile);
+        // Três funções com 15 ou mais: polivalente
+        let poli = [1, 1, 16, 15, 15, 5, 5, 5, 10, 10, 10];
+        assert!(pos_info(&poli).versatile);
+        // Empate na função fica com a primeira
+        assert_eq!(pos_info(&[1, 1, 12, 12, 1, 1, 1, 1, 1, 1, 1]).key.0, 2);
+    }
+
+    #[test]
+    fn lineup_starters_come_from_the_last_match() {
+        use crate::tactics::{Instructions, Selection, Takers};
+        // Um titular fora dos 10 melhores por CA tem de contar como titular
+        let sel = Selection {
+            formation: 4,
+            starters: vec![Some(1), None, Some(42)],
+            bench: vec![9],
+            instructions: Instructions::default(),
+            auto: false,
+            positions: vec![],
+            runs: vec![],
+            takers: Takers::default(),
+            orders: vec![],
+        };
+        let json = serde_json::to_string(&sel).unwrap();
+        assert_eq!(lineup_ids(&json), HashSet::from([1, 42]));
+        assert!(lineup_ids("não é json").is_empty());
+    }
 
     #[test]
     fn ai_squads_have_moods_and_ask_to_leave() {
