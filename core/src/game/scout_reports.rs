@@ -8,6 +8,7 @@ use super::{Game, NewsItem};
 use crate::Result;
 use crate::date;
 use crate::regulation::{CLUB_FRIENDLY, FRIENDLY};
+use crate::tactics::{Instructions, Mentality, Passing};
 
 /// Estrelas a partir das quais um jogador entra no resumo semanal.
 const DIGEST_STARS: i32 = 4;
@@ -176,6 +177,12 @@ impl Game {
         if !out.is_empty() {
             body += &format!("\n\nDesfalques importantes: {}.", join_names(&out));
         }
+        // O estilo: só o que as instruções e a formação mostram (o motor usa as mesmas coisas)
+        let roles: Vec<&str> = t.starters.iter().map(|s| s.role.as_str()).collect();
+        let style = style_sentences(&t.instructions, &roles);
+        if !style.is_empty() {
+            body += &format!("\n\n{}", style.join(" "));
+        }
         // Quem assina: o olheiro que espia o adversário, senão o adjunto
         let scout: Option<String> = self
             .world
@@ -195,9 +202,62 @@ impl Game {
     }
 }
 
+/// As frases de estilo do relatório: cada instrução ligada, e "pelas pontas" com duas ou mais
+/// funções de ala na escalação ("AL E", "M D"...). Sem instrução ligada, nada.
+fn style_sentences(ins: &Instructions, roles: &[&str]) -> Vec<&'static str> {
+    let wide = roles
+        .iter()
+        .filter(|r| {
+            let mut it = r.split(' ');
+            let (pos, side) = (it.next(), it.next());
+            pos == Some("AL") || (pos == Some("M") && matches!(side, Some("E" | "D")))
+        })
+        .count();
+    let mut out = Vec::new();
+    match ins.mentality {
+        Mentality::Attacking => out.push("Joga com mentalidade ofensiva."),
+        Mentality::Defensive => out.push("Joga com mentalidade defensiva."),
+        Mentality::Normal => {}
+    }
+    match ins.passing {
+        Passing::Direct | Passing::Long => out.push("Prefere o jogo direto."),
+        Passing::Short => out.push("Prefere o passe curto."),
+        Passing::Mixed => {}
+    }
+    if ins.pressing {
+        out.push("Pressiona alto o adversário.");
+    }
+    if ins.tight_marking {
+        out.push("Marca de perto.");
+    }
+    if ins.counter_attack {
+        out.push("Sai em contra-ataque.");
+    }
+    if ins.offside_trap {
+        out.push("Usa a linha de impedimento.");
+    }
+    if wide >= 2 {
+        out.push("Ataca pelas pontas.");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn style_sentences_follow_instructions_and_wingers() {
+        let ins = Instructions { mentality: Mentality::Defensive, passing: Passing::Short, counter_attack: true, ..Default::default() };
+        assert_eq!(
+            style_sentences(&ins, &["GR", "D D", "M C", "AL E", "AL D"]),
+            ["Joga com mentalidade defensiva.", "Prefere o passe curto.", "Sai em contra-ataque.", "Ataca pelas pontas."]
+        );
+        // Nada ligado e sem pontas: nenhuma frase
+        assert!(style_sentences(&Instructions::default(), &["GR", "D C", "M C", "A C"]).is_empty());
+        // Um só ala não conta como ataque pelas pontas
+        assert!(!style_sentences(&Instructions::default(), &["M E", "D E"]).contains(&"Ataca pelas pontas."));
+    }
 
     #[test]
     fn weekly_digest_names_the_position() {
