@@ -1395,6 +1395,81 @@ mod tests {
     }
 
     #[test]
+    fn contract_warning_accepts_free_shortlisted_players() {
+        let Some(world) = World::locate(Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = temp_dir("aviso-livre");
+        let mut g = Game::create(&world, &dir, &new_game(7568), 3).unwrap();
+        // Dia do aviso de 6 meses: 15/06 para contrato em 15/12 (sem depender do fim do mês)
+        g.date = "2028-06-15".into();
+        // Sem clube, na lista de interesse, com contrato a acabar daqui a 6 meses
+        let free: i32 = g
+            .world
+            .conn
+            .query_row(
+                "SELECT id FROM people WHERE is_player = 1 AND club_id IS NOT NULL AND id NOT IN (SELECT person_id FROM ghosts) LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        g.world.conn.execute("UPDATE people SET club_id = NULL, contract_expires = '2028-12-15' WHERE id = ?", [free]).unwrap();
+        g.world.conn.execute("INSERT OR IGNORE INTO shortlist (person_id, added) VALUES (?, ?)", params![free, g.date]).unwrap();
+        let (mut fresh, mut id) = (Vec::new(), 1);
+        g.contract_warning(&mut fresh, &mut id).expect("o aviso não pode falhar com jogador sem clube");
+        drop(g);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn expired_contracts_leave_a_trace() {
+        let Some(world) = World::locate(Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = temp_dir("saidas-30-6");
+        let mut g = Game::create(&world, &dir, &new_game(7568), 3).unwrap();
+        let today = g.date.clone();
+        // Todo jogador com contrato a acabar hoje; os de enchimento saem sem registro de propósito
+        g.world.conn.execute("UPDATE people SET contract_expires = ? WHERE is_player = 1", [&today]).unwrap();
+        let ghosts: HashSet<i32> = g
+            .world
+            .conn
+            .prepare("SELECT person_id FROM ghosts")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let before: Vec<i32> = g
+            .world
+            .conn
+            .prepare("SELECT id FROM people WHERE is_player = 1 AND club_id IS NOT NULL")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let (mut fresh, mut id) = (Vec::new(), 1);
+        g.contracts(&mut fresh, &mut id, &today, false).unwrap();
+        let mut sem_registro = Vec::new();
+        for p in before.into_iter().filter(|p| !ghosts.contains(p)) {
+            let club: Option<i32> = g.world.conn.query_row("SELECT club_id FROM people WHERE id = ?", [p], |r| r.get(0)).unwrap();
+            if club.is_some() {
+                continue;
+            }
+            let logged: i64 = g
+                .world
+                .conn
+                .query_row("SELECT COUNT(*) FROM transfers WHERE person_id = ? AND kind = 'expired' AND date = ?", params![p, today], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            if logged == 0 {
+                sem_registro.push(p);
+            }
+        }
+        assert!(sem_registro.is_empty(), "saíram sem registro: {sem_registro:?}");
+        drop(g);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn contract_warnings_and_precontracts() {
         let Some(world) = World::locate(Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
         let dir = temp_dir("pre-contratos");

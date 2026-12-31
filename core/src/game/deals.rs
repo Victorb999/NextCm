@@ -3080,7 +3080,7 @@ Confirme até {}.",
             .prepare_cached(
                 "SELECT CASE ?2 WHEN date(p.contract_expires, '-6 months') THEN 6 WHEN date(p.contract_expires, '-3 months') THEN 3 ELSE 1 END,
                         p.display_name, p.contract_expires, p.club_id,
-                        (p.club_id = ?1 AND p.id NOT IN (SELECT person_id FROM loans)) OR p.id IN (SELECT person_id FROM loans WHERE parent_id = ?1),
+                        COALESCE((p.club_id = ?1 AND p.id NOT IN (SELECT person_id FROM loans)) OR p.id IN (SELECT person_id FROM loans WHERE parent_id = ?1), 0),
                         p.id
                  FROM people p
                  WHERE p.is_player = 1 AND p.contract_expires IS NOT NULL
