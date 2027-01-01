@@ -186,6 +186,7 @@ Dividida em marcos pequenos. Cada marco termina com algo jogável e testável, e
 | **4.8** Desempenho e saves | Os dias mais rápidos (mercado da IA, fim dos jogos, contratos, prémios) e os saves protegidos (journal órfão, erro a meio de um comando, fechar sem salvar) | Na CLI os 400 dias ficam bem abaixo dos 345 s de 24/11 e nenhum caminho conhecido estraga ou perde um save |
 | **4.9** Imprensa e reputação | A reputação dos jogadores pela temporada (títulos, continentais, nota), a receita do clube a crescer com a reputação dele e as especulações da imprensa do CM 01/02 (rumores de transferência e de emprego, elogios, críticas, jogadores desanimados) | Um campeão europeu sobe de reputação e de receita, os titulares dele valem mais, e as notícias trazem rumores que às vezes se confirmam |
 | **5.0** Features plus | Pelos prints do FM08: Tab e Clube do Coração no Novo Jogo, Processando com os resultados em lista e dicas, Informações do Jogo, perfil do treinador, Vistas e Regras da competição, Visão Geral do treinador e a confiança da torcida por assunto | Os itens Fáceis e os Médios de impacto Alto feitos |
+| **5.1** Interesse no mercado (proposta) | Lista de clubes interessados por jogador, guardada no save: o preço à venda e o contrato que acaba mudam quantos entram; quantos fazem proposta na janela depende do orçamento e da necessidade, só quando o clube precisa da posição ou o jogador está à disposição (jovem em destaque, insatisfeito, em fim de contrato); sem sorteio | Um jogador bom livre ou barato tem vários interessados e algumas propostas, como nos prints do CLZ (Alaba, 10 interessados) |
 
 #### Detalhe de cada marco
 
@@ -238,6 +239,7 @@ O detalhe (regras, números, decisões e o que ficou feito) está em `docs/roadm
 - [Marco 4.8 — Desempenho e saves (auditoria de 24/11)](docs/roadmap/4.8-desempenho-e-saves.md)
 - [Marco 4.9 — Imprensa e reputação](docs/roadmap/4.9-imprensa-e-reputacao.md)
 - [Marco 5.0 — Features plus (prints do FM08, 12/12)](docs/roadmap/5.0-features-plus.md)
+- [Marco 5.1 — Interesse no mercado (proposta)](docs/roadmap/5.1-interesse-no-mercado.md)
 
 ---
 
