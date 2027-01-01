@@ -334,16 +334,20 @@ impl Game {
             return Ok(None);
         }
         let my_rep = self.club_rep(self.club_id)?;
-        let (lo, hi) = if transfer { (my_rep + 1, my_rep + RIVAL_REP) } else { (my_rep - RIVAL_REP, my_rep + RIVAL_REP) };
-        let clubs: Vec<i32> = self
-            .world
-            .conn
-            .prepare_cached(&format!(
-                "SELECT id FROM clubs WHERE division_id IN ({}) AND id <> ? AND COALESCE(reputation, 0) BETWEEN ? AND ? ORDER BY id",
-                self.managed_ids()
-            ))?
-            .query_map(params![self.club_id, lo, hi], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        // Na compra, a rival tem de ser maior que nós. Sem compra, a faixa é em volta do clube atual
+        // do jogador (o Real, no contrato que acaba), e não da nossa reputação; quem não tem clube
+        // usa a nossa.
+        let centre = match (transfer, f.club) {
+            (false, Some(c)) => self.club_rep(c)?,
+            _ => my_rep,
+        };
+        let (lo, hi) = if transfer { (my_rep + 1, my_rep + RIVAL_REP) } else { (centre - RIVAL_REP, centre + RIVAL_REP) };
+        let mut clubs = self.rival_clubs(lo, hi)?;
+        // Sem nenhum clube nessa faixa, um pouco menor, mas só se o papel do contrato não é titular
+        // (quem é titular não desce de clube por causa do salário)
+        if clubs.is_empty() && !transfer && f.club.is_some() && role > 1 {
+            clubs = self.rival_clubs(centre - RIVAL_REP, centre - 1)?;
+        }
         if clubs.is_empty() || f.club.is_some_and(|c| clubs.len() == 1 && clubs[0] == c) {
             return Ok(None);
         }
@@ -353,6 +357,19 @@ impl Game {
         }
         let d = self.demand(person, f, role, false, !transfer)?;
         Ok(Some((club, round_wage(d.wage as f64 * (0.95 + 0.3 * uniform(&mut rng))))))
+    }
+
+    /// Os clubes das divisões geridas com reputação entre `lo` e `hi` (menos o nosso).
+    fn rival_clubs(&self, lo: i32, hi: i32) -> Result<Vec<i32>> {
+        Ok(self
+            .world
+            .conn
+            .prepare_cached(&format!(
+                "SELECT id FROM clubs WHERE division_id IN ({}) AND id <> ? AND COALESCE(reputation, 0) BETWEEN ? AND ? ORDER BY id",
+                self.managed_ids()
+            ))?
+            .query_map(params![self.club_id, lo, hi], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// As respostas dos jogadores às propostas de ontem.
@@ -843,6 +860,65 @@ fn years_text(y: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::Game;
+
+    /// Sem compra, o rival sai em volta da reputação do clube do jogador (não da nossa): um clube
+    /// da nossa reputação, mas longe da dele, nunca aparece.
+    #[test]
+    fn rival_clubs_follow_the_players_club() {
+        let Some(path) = crate::World::locate(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))) else { return };
+        let dir = crate::TempDir::new(format!("nextcm-rival-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let new = crate::NewGame {
+            save_name: "Rival".into(),
+            first_name: "Victor".into(),
+            last_name: "Araujo".into(),
+            birth_date: None,
+            nation_id: None,
+            club_id: 7568,
+            leagues: Vec::new(),
+            start: Default::default(),
+            license: 0,
+            real_players: true,
+            masking: true,
+            experience: 0,
+            favourite_club: None,
+        };
+        let mut g = Game::create(&path, &dir, &new, 5).unwrap();
+        // Três clubes das nossas divisões: o do jogador (9000), um perto dele (9500) e um longe (1000)
+        let ids: Vec<i32> = g
+            .world
+            .conn
+            .prepare("SELECT id FROM clubs WHERE division_id = (SELECT division_id FROM clubs WHERE id = 7568) AND id <> 7568 ORDER BY id LIMIT 3")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let (own, near, far) = (ids[0], ids[1], ids[2]);
+        g.world.conn.execute("UPDATE clubs SET reputation = 9000 WHERE id = ?", [own]).unwrap();
+        g.world.conn.execute("UPDATE clubs SET reputation = 9500 WHERE id = ?", [near]).unwrap();
+        g.world.conn.execute("UPDATE clubs SET reputation = 1000 WHERE id = ?", [far]).unwrap();
+        g.world.conn.execute("UPDATE clubs SET reputation = 1000 WHERE id = ?", [7568]).unwrap();
+        // Craque (CA 200: a chance de rival é a máxima), no clube `own`
+        let person: i32 =
+            g.world.conn.query_row("SELECT id FROM people WHERE club_id = ? AND is_player = 1 LIMIT 1", [own], |r| r.get(0)).unwrap();
+        g.world.conn.execute("UPDATE players SET current_ability = 200 WHERE person_id = ?", [person]).unwrap();
+        let f = g.facts(person).unwrap().unwrap();
+        let start = g.date.clone();
+        let mut seen = 0;
+        for d in 0..80 {
+            g.date = crate::date::add_days(&start, d).unwrap_or_default();
+            if let Some((club, _)) = g.rival_bid(person, &f, 2, false).unwrap() {
+                seen += 1;
+                let rep = g.club_rep(club).unwrap();
+                assert!((9000 - 2000..=9000 + 2000).contains(&rep), "rival {club} com reputação {rep}, fora da faixa do clube do jogador");
+                assert_ne!(club, far, "o clube longe não entra");
+            }
+        }
+        assert!(seen > 0, "nenhum rival em 80 dias: o teste não exercitou nada");
+        drop(g);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// O contrato que o jogador aceitou vale até ao prazo, mesmo que a direção baixe a folha e o
     /// salário máximo (a temporada nova); a contraproposta dele volta a passar pelos limites.
